@@ -1,0 +1,171 @@
+import Foundation
+
+// MARK: - 解析结果
+
+struct MediaFormat: Codable, Identifiable, Hashable {
+    let index: Int
+    let formatId: String
+    let short: String
+    let label: String
+    let kind: String        // "video" | "audio"
+    let transport: String   // "direct" | "merge"
+    let ext: String
+    let height: Int
+    let width: Int
+    let fps: Double
+    let vcodec: String
+    let acodec: String
+    let tbr: Double
+    let filesize: Int64?
+    let approx: Bool
+    let url: String
+    let httpHeaders: [String: String]?
+    let photosOk: Bool
+    let audioUrl: String?
+    let audioFormatId: String?
+    let audioExt: String?
+    let audioHeaders: [String: String]?
+    let audioFilesize: Int64?
+
+    var id: Int { index }
+    var isAudio: Bool { kind == "audio" }
+    var isMerge: Bool { transport == "merge" && audioUrl != nil }
+}
+
+struct PlaylistEntry: Codable, Hashable {
+    let title: String?
+    let url: String
+    let duration: Double?
+    let thumbnail: String?
+    let uploader: String?
+}
+
+struct ParseResponse: Decodable {
+    let ok: Bool?
+    let error: String?
+    let detail: String?
+    let raw: String?
+    let kind: String?
+    let title: String?
+    let uploader: String?
+    let duration: Double?
+    let thumbnail: String?
+    let platform: String?
+    let extractor: String?
+    let webpageUrl: String?
+    let formats: [MediaFormat]?
+    let notice: String?
+    let needsMerge: Bool?
+    let isLive: Bool?
+    let elapsed: Double?
+    let entries: [PlaylistEntry]?
+    let count: Int?
+
+    // ping
+    let python: String?
+    let ytDlp: String?
+    let openssl: String?
+    let certifi: String?
+    let certifiError: String?
+    let ytDlpError: String?
+    let traceback: String?
+    let extractors: Int?
+}
+
+struct ParseFailure: Equatable {
+    let error: String
+    let detail: String
+    let raw: String
+}
+
+enum ParsePhase {
+    case idle
+    case loading
+    case video(ParseResponse)
+    case playlist(ParseResponse)
+    case failed(ParseFailure)
+
+    var isLoading: Bool {
+        if case .loading = self { return true }
+        return false
+    }
+}
+
+// MARK: - 历史记录
+
+struct HistoryItem: Codable, Identifiable, Hashable {
+    var id: String = UUID().uuidString
+    var title: String
+    var url: String
+    var platform: String
+    var uploader: String
+    var thumbnail: String
+    var duration: Double
+    var date: Date
+    var note: String
+}
+
+// MARK: - 下载任务
+
+enum DownloadState: String, Codable {
+    case queued, downloading, merging, completed, failed, cancelled
+}
+
+/// 持久化到 UserDefaults 的已完成任务。
+struct CompletedRecord: Codable {
+    let id: UUID
+    let title: String
+    let quality: String
+    let format: MediaFormat
+    let filename: String
+    let localPath: String
+    let createdAt: Date
+    var savedToPhotos: Bool
+}
+
+// MARK: - 小工具
+
+extension JSONDecoder {
+    static var snakeCase: JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return decoder
+    }
+}
+
+func formatBytes(_ bytes: Int64) -> String {
+    guard bytes > 0 else { return "0 B" }
+    let value = Double(bytes)
+    if value < 1024 { return "\(Int(value)) B" }
+    let kb = value / 1024
+    if kb < 1024 { return String(format: "%.0f KB", kb) }
+    let mb = kb / 1024
+    if mb < 1024 { return String(format: "%.1f MB", mb) }
+    return String(format: "%.2f GB", mb / 1024)
+}
+
+func formatDuration(_ seconds: Double) -> String {
+    guard seconds.isFinite, seconds > 0 else { return "" }
+    let total = Int(seconds.rounded())
+    let h = total / 3600
+    let m = (total % 3600) / 60
+    let s = total % 60
+    if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
+    return String(format: "%d:%02d", m, s)
+}
+
+func formatSpeed(_ bytesPerSecond: Double) -> String {
+    guard bytesPerSecond > 0 else { return "" }
+    return formatBytes(Int64(bytesPerSecond)) + "/s"
+}
+
+private let historyDateFormatter: DateFormatter = {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "zh_CN")
+    f.dateFormat = "MM月dd日 HH:mm"
+    return f
+}()
+
+func formatHistoryDate(_ date: Date) -> String {
+    historyDateFormatter.string(from: date)
+}

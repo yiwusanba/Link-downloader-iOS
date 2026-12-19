@@ -1,0 +1,249 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP_NAME: LinkDL
+  SCHEME: LinkDL
+  BUNDLE_ID: com.videodl.ios
+  VERSION: "1.0.0"
+
+jobs:
+  build:
+    name: Build unsigned IPA (iOS)
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain versions
+        run: |
+          set -e
+          sw_vers
+          xcodebuild -version
+          xcodebuild -showsdks | grep -E "iphoneos|iphonesimulator" || true
+          xcrun simctl list runtimes || true
+          python3 --version
+          which xcodegen || true
+
+      - name: Install XcodeGen
+        run: |
+          set -e
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Prepare Python runtime, yt-dlp and certifi
+        run: bash ios/scripts/prepare.sh
+
+      - name: Generate app icon
+        run: python3 ios/scripts/make_icon.py
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: |
+          set -e
+          xcodegen generate --spec project.yml
+          ls -la
+
+      - name: Build unsigned Release app (device)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project LinkDL.xcodeproj \
+            -scheme LinkDL \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/device \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build 2>&1 | tee build_device.log
+
+      - name: Inspect app bundle and package IPA
+        run: |
+          set -euo pipefail
+          APP="ios/build/device/Build/Products/Release-iphoneos/${APP_NAME}.app"
+          test -d "$APP"
+          echo "===== App bundle ====="
+          ls -la "$APP"
+          echo "===== Frameworks ($(ls -1 "$APP/Frameworks" | wc -l | tr -d ' ')) ====="
+          ls -1 "$APP/Frameworks" | head -20
+          du -sh "$APP" "$APP/python" "$APP/app" "$APP/Frameworks" || true
+
+          # 关键内容检查：任何一项缺失就直接失败
+          test -x "$APP/${APP_NAME}"
+          test -f "$APP/Info.plist"
+          test -f "$APP/Frameworks/Python.framework/Python"
+          test -f "$APP/python/lib/python3.14/os.py"
+          test -f "$APP/python/lib/python3.14/lib-dynload/_json.fwork"
+          test -f "$APP/Frameworks/_json.framework/_json"
+          test -f "$APP/app/ld_ios.py"
+          test -f "$APP/app/yt_dlp/__init__.py"
+          test -f "$APP/app/yt_dlp/version.py"
+          test -s "$APP/app/certifi/cacert.pem"
+          test -f "$APP/app/certifi/core.py"
+          echo "app bundle content checks: OK"
+
+          rm -rf dist Payload
+          mkdir -p dist Payload
+          cp -R "$APP" "Payload/${APP_NAME}.app"
+          IPA="dist/${APP_NAME}-${VERSION}-unsigned.ipa"
+          zip -qry "$IPA" Payload
+          rm -rf Payload
+          ls -lh "$IPA"
+          echo "===== IPA top-level entries ====="
+          unzip -l "$IPA" | grep -E "Payload/${APP_NAME}.app/(Info.plist|${APP_NAME}|Frameworks/Python.framework/Python|app/ld_ios.py|python/lib/python3.14/os.py)\$" || true
+          unzip -l "$IPA" | grep -c "Payload/${APP_NAME}.app/" | xargs echo "IPA entry count:"
+          (cd dist && shasum -a 256 "${APP_NAME}-${VERSION}-unsigned.ipa" > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LinkDL-ipa
+          path: |
+            dist/*.ipa
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      # main 分支每次构建成功后，把最新 IPA 发布到一个滚动的 Release，
+      # 方便直接下载：https://github.com/yiwusanba/jiangjieshi-ios/releases/latest/download/LinkDL-1.0.0-unsigned.ipa
+      - name: Publish rolling latest build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-build
+          name: 最新构建（未签名 IPA）
+          make_latest: true
+          files: |
+            dist/*.ipa
+            dist/SHA256SUMS.txt
+          body: |
+            ## 链接解析下载器 iOS 版 · 最新构建（未签名 IPA）
+
+            这是 `main` 分支最近一次构建的 **未签名** `.ipa`，需要用 Sideloadly、AltStore、爱思助手等工具以你自己的 Apple ID 重签后安装。
+
+            - 版本：${{ env.VERSION }}
+            - 源码提交：`${{ github.sha }}`
+            - Bundle ID：`${{ env.BUNDLE_ID }}`
+            - 系统要求：iOS 16.0 及以上
+            - 构建来源：GitHub Actions 运行 [#${{ github.run_number }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
+
+            下载：`LinkDL-${{ env.VERSION }}-unsigned.ipa`（SHA-256 见 `SHA256SUMS.txt`）。
+            详细说明与安装步骤见 [README](https://github.com/${{ github.repository }}#readme)。
+
+      # ------------------------------------------------------------------
+      # 模拟器自检：验证内嵌 Python 3.14 能启动、yt-dlp 能导入、能解析链接
+      # 这一步失败不会阻止上面已经产出的未签名 IPA
+      # ------------------------------------------------------------------
+      - name: Build for iOS Simulator
+        id: sim_build
+        continue-on-error: true
+        working-directory: ios
+        run: |
+          set -o pipefail
+          UDID=$(xcrun simctl list devices available | grep -E "iPhone [0-9]" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          if [ -z "$UDID" ]; then
+            echo "error: no iPhone simulator available"
+            xcrun simctl list devices available
+            exit 1
+          fi
+          echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
+          echo "Selected simulator: $UDID"
+          xcodebuild \
+            -project LinkDL.xcodeproj \
+            -scheme LinkDL \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -derivedDataPath build/sim \
+            ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGN_IDENTITY="-" \
+            build 2>&1 | tee build_sim.log
+
+      - name: Run simulator self-test
+        id: selftest
+        if: steps.sim_build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          APP="ios/build/sim/Build/Products/Debug-iphonesimulator/${APP_NAME}.app"
+          test -d "$APP"
+          echo "===== Simulator app ====="
+          ls -1 "$APP" | head -20
+          echo "Frameworks: $(ls -1 "$APP/Frameworks" | wc -l | tr -d ' ')"
+          UDID="$SIM_UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          set +e
+          perl -e 'alarm shift; exec @ARGV' 300 xcrun simctl launch --console "$UDID" "$BUNDLE_ID" --selftest > selftest.log 2>&1
+          CODE=$?
+          set -e
+          echo "simctl launch exit code: $CODE"
+          echo "===== selftest.log ====="
+          cat selftest.log || true
+          echo "========================"
+          if grep -q "LD_SELFTEST_RESULT: PASS" selftest.log; then
+            echo "Self-test PASSED"
+          else
+            echo "Self-test FAILED (no PASS marker in output)"
+            exit 1
+          fi
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            ios/build_device.log
+            ios/build_sim.log
+            selftest.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Shutdown simulator
+        if: always()
+        run: |
+          if [ -n "${SIM_UDID:-}" ]; then
+            xcrun simctl shutdown "$SIM_UDID" || true
+          fi
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.ipa
+            dist/SHA256SUMS.txt
+          body: |
+            ## 链接解析下载器 iOS 版（未签名 IPA）
+
+            这是一个 **未签名** 的 `.ipa`，需要通过 Sideloadly、AltStore、爱思助手等工具使用你自己的 Apple ID 重签后安装。
+
+            - 版本：${{ env.VERSION }}
+            - 构建来源：GitHub Actions（`${{ github.sha }}`）
+            - Bundle ID：`${{ env.BUNDLE_ID }}`
+            - 系统要求：iOS 16.0 及以上
+
+            详细说明与安装步骤见仓库 README。

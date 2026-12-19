@@ -1,0 +1,108 @@
+import SwiftUI
+import Foundation
+import Darwin
+
+/// 模拟器自检入口：`--selftest` 启动时只显示自检页，把结果打印到 stdout 并退出。
+/// CI 用 `xcrun simctl launch --console booted com.videodl.ios --selftest` 捕获输出。
+enum SelfTest {
+    static var isEnabled: Bool {
+        ProcessInfo.processInfo.arguments.contains("--selftest")
+    }
+
+    static var targetURL: String? {
+        let args = ProcessInfo.processInfo.arguments
+        if let index = args.firstIndex(of: "--url"), index + 1 < args.count {
+            return args[index + 1]
+        }
+        if let inline = args.first(where: { $0.hasPrefix("--url=") }) {
+            return String(inline.dropFirst("--url=".count))
+        }
+        return nil
+    }
+
+    static func offMain<T>(_ work: @escaping () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    continuation.resume(returning: try work())
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+}
+
+struct SelfTestView: View {
+    @State private var lines: [String] = []
+    @State private var started = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("解析内核自检")
+                    .font(.headline)
+                    .padding(.bottom, 4)
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .font(.system(size: 11, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(16)
+        }
+        .background(Color.groupedBackground.ignoresSafeArea())
+        .task {
+            if !started {
+                started = true
+                await run()
+            }
+        }
+    }
+
+    @MainActor
+    private func emit(_ line: String) {
+        lines.append(line)
+        print(line)
+        fflush(stdout)
+    }
+
+    @MainActor
+    private func run() async {
+        emit("LD_SELFTEST_BEGIN")
+
+        var pingOK = false
+        do {
+            let ping = try await SelfTest.offMain { try PythonBridge.shared.ping() }
+            let ok = (ping.ok ?? false) && ping.ytDlp != nil
+            pingOK = ok
+            emit("LD_SELFTEST_PING ok=\(ok) python=\(ping.python ?? "nil") yt_dlp=\(ping.ytDlp ?? "nil") openssl=\(ping.openssl ?? "nil") extractors=\(ping.extractors ?? 0) certifi=\(ping.certifi ?? "nil") certifi_error=\(ping.certifiError ?? "none") yt_dlp_error=\(ping.ytDlpError ?? "none")")
+            if let traceback = ping.traceback, !traceback.isEmpty {
+                emit("LD_SELFTEST_TRACEBACK " + flatten(traceback))
+            }
+        } catch {
+            emit("LD_SELFTEST_PING_ERROR \(flatten(error.localizedDescription))")
+        }
+
+        let url = SelfTest.targetURL ?? "https://www.bilibili.com/video/BV1GJ411x7h7"
+        do {
+            let result = try await SelfTest.offMain { try PythonBridge.shared.parse(url) }
+            let formats = result.formats ?? []
+            emit("LD_SELFTEST_PARSE ok=\(result.ok ?? false) kind=\(result.kind ?? "nil") platform=\(result.platform ?? "nil") formats=\(formats.count) needs_merge=\(result.needsMerge ?? false) error=\(result.error ?? "none") notice=\(flatten(result.notice ?? "")) elapsed=\(String(format: "%.2f", result.elapsed ?? 0))")
+            for format in formats.prefix(5) {
+                emit("LD_SELFTEST_FORMAT index=\(format.index) short=\(format.short) transport=\(format.transport) ext=\(format.ext) label=\(flatten(format.label))")
+            }
+        } catch {
+            emit("LD_SELFTEST_PARSE_ERROR \(flatten(error.localizedDescription))")
+        }
+
+        emit("LD_SELFTEST_RESULT: \(pingOK ? "PASS" : "FAIL")")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        exit(pingOK ? 0 : 1)
+    }
+
+    private func flatten(_ text: String) -> String {
+        text.replacingOccurrences(of: "\n", with: " | ").replacingOccurrences(of: "\r", with: " ")
+    }
+}

@@ -1,0 +1,33 @@
+# 外部依赖（由 ios/scripts/prepare.sh 下载）
+ios/Python.xcframework/
+ios/app/yt_dlp/
+ios/app/certifi/
+
+# 构建产物
+ios/LinkDL.xcodeproj/
+ios/LinkDL/Info.plist
+ios/build/
+ios/*.log
+ios/LinkDL.xcworkspace/
+DerivedData/
+dist/
+Payload/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# 生成的图标（由 ios/scripts/make_icon.py 生成）
+ios/LinkDL/Assets.xcassets/AppIcon.appiconset/*.png
+
+# 本地 Python 缓存
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# macOS / Xcode
+.DS_Store
+xcuserdata/
+*.xcuserstate
+
+# 本地开发依赖
+.devdeps/
