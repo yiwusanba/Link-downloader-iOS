@@ -86,21 +86,37 @@ jobs:
           echo "===== App bundle ====="
           ls -la "$APP"
           echo "===== Frameworks ($(ls -1 "$APP/Frameworks" | wc -l | tr -d ' ')) ====="
-          ls -1 "$APP/Frameworks" | head -20
+          ls -1 "$APP/Frameworks" | sed -n '1,20p'
           du -sh "$APP" "$APP/python" "$APP/app" "$APP/Frameworks" || true
 
-          # 关键内容检查：任何一项缺失就直接失败
-          test -x "$APP/${APP_NAME}"
-          test -f "$APP/Info.plist"
-          test -f "$APP/Frameworks/Python.framework/Python"
-          test -f "$APP/python/lib/python3.14/os.py"
-          test -f "$APP/python/lib/python3.14/lib-dynload/_json.fwork"
-          test -f "$APP/Frameworks/_json.framework/_json"
-          test -f "$APP/app/ld_ios.py"
-          test -f "$APP/app/yt_dlp/__init__.py"
-          test -f "$APP/app/yt_dlp/version.py"
-          test -s "$APP/app/certifi/cacert.pem"
-          test -f "$APP/app/certifi/core.py"
+          # 关键内容检查：逐项检查，缺失的项以 ::error:: 注解输出（便于在 API / 页面直接看到），全部检查完再退出
+          FAIL=0
+          require() {
+            if eval "$2"; then
+              echo "  OK       $1"
+            else
+              echo "  MISSING  $1  ($2)"
+              echo "::error title=App bundle check failed::$1 -- expected: $2"
+              FAIL=1
+            fi
+          }
+          require "LinkDL executable"            '[ -x "$APP/${APP_NAME}" ]'
+          require "Info.plist"                   '[ -f "$APP/Info.plist" ]'
+          require "Frameworks/Python.framework/Python" '[ -f "$APP/Frameworks/Python.framework/Python" ]'
+          require "python/lib/python3.14/os.py"  '[ -f "$APP/python/lib/python3.14/os.py" ]'
+          require "lib-dynload/_json.fwork"      '[ -f "$APP/python/lib/python3.14/lib-dynload/_json.fwork" ]'
+          require "Frameworks/_json.framework/_json" '[ -f "$APP/Frameworks/_json.framework/_json" ]'
+          require "app/ld_ios.py"                '[ -f "$APP/app/ld_ios.py" ]'
+          require "app/yt_dlp/__init__.py"       '[ -f "$APP/app/yt_dlp/__init__.py" ]'
+          require "app/yt_dlp/version.py"        '[ -f "$APP/app/yt_dlp/version.py" ]'
+          require "app/certifi/cacert.pem"       '[ -s "$APP/app/certifi/cacert.pem" ]'
+          require "app/certifi/core.py"          '[ -f "$APP/app/certifi/core.py" ]'
+          if [ "$FAIL" -ne 0 ]; then
+            echo "::error title=App bundle incomplete::one or more required files are missing from ${APP_NAME}.app"
+            echo "----- full listing of \$APP -----"
+            find "$APP" -maxdepth 3 | sed -n '1,120p'
+            exit 1
+          fi
           echo "app bundle content checks: OK"
 
           rm -rf dist Payload
@@ -161,7 +177,7 @@ jobs:
         working-directory: ios
         run: |
           set -o pipefail
-          UDID=$(xcrun simctl list devices available | grep -E "iPhone [0-9]" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          UDID=$(xcrun simctl list devices available | grep -E "iPhone [0-9]" | sed -n '1p' | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
           if [ -z "$UDID" ]; then
             echo "error: no iPhone simulator available"
             xcrun simctl list devices available
@@ -188,7 +204,7 @@ jobs:
           APP="ios/build/sim/Build/Products/Debug-iphonesimulator/${APP_NAME}.app"
           test -d "$APP"
           echo "===== Simulator app ====="
-          ls -1 "$APP" | head -20
+          ls -1 "$APP" | sed -n '1,20p'
           echo "Frameworks: $(ls -1 "$APP/Frameworks" | wc -l | tr -d ' ')"
           UDID="$SIM_UDID"
           xcrun simctl boot "$UDID" || true
@@ -205,7 +221,11 @@ jobs:
           if grep -q "LD_SELFTEST_RESULT: PASS" selftest.log; then
             echo "Self-test PASSED"
           else
-            echo "Self-test FAILED (no PASS marker in output)"
+            echo "Self-test FAILED (no PASS marker in output, exit code $CODE)"
+            tail -n 60 selftest.log | while IFS= read -r line; do
+              echo "::error title=selftest::$line"
+            done
+            echo "::error title=selftest::self-test did not print LD_SELFTEST_RESULT: PASS (launch exit code $CODE)"
             exit 1
           fi
           xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
