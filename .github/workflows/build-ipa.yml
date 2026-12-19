@@ -108,6 +108,7 @@ jobs:
           require "lib-dynload/_json*.fwork"      '[ -n "$(ls "$APP"/python/lib/python3.14/lib-dynload/_json*.fwork 2>/dev/null)" ]'
           require "Frameworks/_json.framework/_json" '[ -f "$APP/Frameworks/_json.framework/_json" ]'
           require "app/ld_ios.py"                '[ -f "$APP/app/ld_ios.py" ]'
+          require "app/ld_ios.py selftest()"     'grep -q "def selftest" "$APP/app/ld_ios.py"'
           require "app/yt_dlp/__init__.py"       '[ -f "$APP/app/yt_dlp/__init__.py" ]'
           require "app/yt_dlp/version.py"        '[ -f "$APP/app/yt_dlp/version.py" ]'
           require "app/certifi/cacert.pem"       '[ -s "$APP/app/certifi/cacert.pem" ]'
@@ -221,14 +222,18 @@ jobs:
           echo "===== selftest.log ====="
           cat selftest.log || true
           echo "========================"
-          if grep -q "LD_SELFTEST_RESULT: PASS" selftest.log; then
+          # 把关键自检结果以 notice 注解输出，这样在 Actions 页面 / API 里不下载日志也能看到
+          (grep -E "LD_SELFTEST_" selftest.log || true) | sed -e 's/%/%25/g' | while IFS= read -r line; do
+            echo "::notice title=selftest::$line"
+          done
+          if grep -q "LD_SELFTEST_RESULT: PASS" selftest.log && grep -q "LD_SELFTEST_CLASSIFY ok=true" selftest.log; then
             echo "Self-test PASSED"
           else
             echo "Self-test FAILED (no PASS marker in output, exit code $CODE)"
-            tail -n 60 selftest.log | while IFS= read -r line; do
+            tail -n 60 selftest.log | sed -e 's/%/%25/g' | while IFS= read -r line; do
               echo "::error title=selftest::$line"
             done
-            echo "::error title=selftest::self-test did not print LD_SELFTEST_RESULT: PASS (launch exit code $CODE)"
+            echo "::error title=selftest::self-test did not print LD_SELFTEST_RESULT: PASS with LD_SELFTEST_CLASSIFY ok=true (launch exit code $CODE)"
             exit 1
           fi
           xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true

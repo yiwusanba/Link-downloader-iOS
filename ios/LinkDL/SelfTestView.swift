@@ -2,6 +2,31 @@ import SwiftUI
 import Foundation
 import Darwin
 
+/// `ld_ios.selftest()` 的返回：离线分类自检结果。
+struct ClassifierSelfTest: Decodable {
+    struct Item: Decodable {
+        let short: String
+        let transport: String
+        let photosOk: Bool?
+    }
+
+    struct Scenario: Decodable {
+        let count: Int
+        let notice: String?
+        let needsMerge: Bool?
+        let items: [Item]?
+    }
+
+    let ok: Bool?
+    let bridge: String?
+    let failed: [String]?
+    let twitter: Scenario?
+    let split: Scenario?
+    let error: String?
+    let detail: String?
+    let traceback: String?
+}
+
 /// 模拟器自检入口：`--selftest` 启动时只显示自检页，把结果打印到 stdout 并退出。
 /// CI 用 `xcrun simctl launch --console booted com.videodl.ios --selftest` 捕获输出。
 enum SelfTest {
@@ -85,6 +110,22 @@ struct SelfTestView: View {
             emit("LD_SELFTEST_PING_ERROR \(flatten(error.localizedDescription))")
         }
 
+        var classifyOK = false
+        do {
+            let classify = try await SelfTest.offMain { try PythonBridge.shared.selftest() }
+            let ok = classify.ok ?? false
+            classifyOK = ok
+            let items = (classify.twitter?.items ?? []).map {
+                "\($0.short)/\($0.transport)/photos=\($0.photosOk ?? false)"
+            }.joined(separator: ",")
+            emit("LD_SELFTEST_CLASSIFY ok=\(ok) bridge=\(classify.bridge ?? "nil") twitter_count=\(classify.twitter?.count ?? 0) twitter_needs_merge=\(classify.twitter?.needsMerge ?? false) twitter_items=[\(items)] failed=\(flatten((classify.failed ?? []).joined(separator: ","))) error=\(classify.error ?? "none") detail=\(flatten(classify.detail ?? "none"))")
+            if let traceback = classify.traceback, !traceback.isEmpty {
+                emit("LD_SELFTEST_CLASSIFY_TRACEBACK " + flatten(traceback))
+            }
+        } catch {
+            emit("LD_SELFTEST_CLASSIFY_ERROR \(flatten(error.localizedDescription))")
+        }
+
         let url = SelfTest.targetURL ?? "https://www.bilibili.com/video/BV1GJ411x7h7"
         do {
             let result = try await SelfTest.offMain { try PythonBridge.shared.parse(url) }
@@ -97,9 +138,10 @@ struct SelfTestView: View {
             emit("LD_SELFTEST_PARSE_ERROR \(flatten(error.localizedDescription))")
         }
 
-        emit("LD_SELFTEST_RESULT: \(pingOK ? "PASS" : "FAIL")")
+        let passed = pingOK && classifyOK
+        emit("LD_SELFTEST_RESULT: \(passed ? "PASS" : "FAIL")")
         try? await Task.sleep(nanoseconds: 500_000_000)
-        exit(pingOK ? 0 : 1)
+        exit(passed ? 0 : 1)
     }
 
     private func flatten(_ text: String) -> String {

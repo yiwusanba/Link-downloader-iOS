@@ -71,7 +71,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    LabeledContent("版本", value: "1.0.0 (1)")
+                    LabeledContent("版本", value: "1.0.0 (2)")
                     LabeledContent("开源协议", value: "GPL-3.0")
                     Link(destination: URL(string: "https://github.com/MoyerZhang-Claude/link-downloader")!) {
                         linkRow(title: "原项目", value: "MoyerZhang-Claude/link-downloader")

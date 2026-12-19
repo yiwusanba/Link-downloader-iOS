@@ -74,4 +74,9 @@ final class PythonBridge {
     func ping() throws -> ParseResponse {
         try decode(ParseResponse.self, "ping", "")
     }
+
+    /// 离线分类自检：不访问网络，验证格式整理逻辑（X/Twitter 直链、分轨合并等）。
+    func selftest() throws -> ClassifierSelfTest {
+        try decode(ClassifierSelfTest.self, "selftest", "")
+    }
 }

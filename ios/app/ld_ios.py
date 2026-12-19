@@ -17,7 +17,7 @@ import sys
 import time
 import traceback
 
-BRIDGE_VERSION = '1.0.0'
+BRIDGE_VERSION = '1.0.1'
 
 _URL_RE = re.compile(r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+", re.I)
 _BV_RE = re.compile(r'(?<![A-Za-z0-9])(BV1[0-9A-Za-z]{9})(?![A-Za-z0-9])')
@@ -191,9 +191,12 @@ def _size_of(fmt, duration):
 
 
 def _res_short(fmt):
-    h = fmt.get('height')
+    h = int(_num(fmt.get('height')))
+    w = int(_num(fmt.get('width')))
+    if h and w:
+        # 竖屏视频按短边算（1080x1920 -> 1080P），与平台习惯一致
+        h = min(h, w)
     if h:
-        h = int(h)
         if h >= 4320:
             return '8K'
         if h >= 2160:
@@ -295,12 +298,19 @@ def _build_formats(info):
             continue
         vcodec = f.get('vcodec')
         acodec = f.get('acodec')
-        has_video = vcodec not in ('none',)
-        has_audio = acodec not in (None, '', 'none')
+        # yt-dlp 约定：'none' 表示「明确没有」，None / '' 表示提取器没给出（未知）。
+        # 未知不能当成没有：例如 X/Twitter 的 http-* 直链只填了 url / format_id / tbr，
+        # 实际是带声音的 H.264 + AAC MP4；当成纯画面分轨会因为配不到音频而被整条丢掉。
+        unknown_vcodec = vcodec in (None, '')
+        has_video = vcodec != 'none'
+        has_audio = acodec != 'none'
 
         if has_video and has_audio:
             if ext in _VIDEO_EXTS:
                 muxed.append(f)
+            elif ext in _AUDIO_EXTS and unknown_vcodec:
+                # 少数提取器的纯音频格式没写 vcodec
+                audio_only.append(f)
         elif has_video and not has_audio:
             codec = _codec_family(vcodec)
             # 目前只用系统 AVFoundation 合并 H.264 / H.265 的 MP4 系视频
@@ -421,7 +431,7 @@ def _build_formats(info):
     elif not muxed_out:
         pass  # 全部是自动合并选项，界面上每个格式都带「需合并」标记，无需额外提示
 
-    return formats_out, notice, bool(blocked_video_only and not video_out)
+    return formats_out, notice, any(f['transport'] == 'merge' for f in formats_out)
 
 
 def _error_from_exception(exc, url=''):
@@ -613,3 +623,71 @@ def ping(_=''):
         info['yt_dlp_error'] = f'{type(exc).__name__}: {exc}'
         info['traceback'] = traceback.format_exc()[-1500:]
     return json.dumps(info, ensure_ascii=False)
+
+
+@_json_entry
+def selftest(_=''):
+    """离线自检：不访问网络，用合成的 yt-dlp 格式列表验证格式分类逻辑。
+
+    重点覆盖 X/Twitter 的情况：http-* 直链只填了 url / format_id / tbr，
+    没有 vcodec / acodec，实际是带声音的 MP4，必须被当成音视频合一保留下来，
+    而不是当成分轨视频因为配不到音频被丢掉。
+    """
+    twitter = {
+        'duration': 40,
+        'formats': [
+            {'format_id': 'http-2176', 'ext': 'mp4', 'width': 1080, 'height': 1920, 'tbr': 2176.0,
+             'url': 'https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/1080x1920/a.mp4'},
+            {'format_id': 'http-832', 'ext': 'mp4', 'width': 544, 'height': 960, 'tbr': 832.0,
+             'url': 'https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/544x960/b.mp4'},
+            {'format_id': 'hls-2176', 'ext': 'mp4', 'protocol': 'm3u8_native',
+             'width': 1080, 'height': 1920, 'tbr': 2176.0,
+             'url': 'https://video.twimg.com/ext_tw_video/1/pu/pl/c.m3u8'},
+        ],
+    }
+    split = {
+        'duration': 100,
+        'formats': [
+            {'format_id': '137', 'ext': 'mp4', 'width': 1920, 'height': 1080, 'fps': 30,
+             'vcodec': 'avc1.640028', 'acodec': 'none', 'tbr': 4000.0,
+             'url': 'https://example.com/v.mp4'},
+            {'format_id': '140', 'ext': 'm4a', 'vcodec': 'none', 'acodec': 'mp4a.40.2',
+             'abr': 128.0, 'url': 'https://example.com/a.m4a'},
+        ],
+    }
+
+    tw_formats, tw_notice, tw_merge = _build_formats(twitter)
+    sp_formats, sp_notice, sp_merge = _build_formats(split)
+
+    checks = {
+        'twitter_count': len(tw_formats) == 2,
+        'twitter_direct': all(f['transport'] == 'direct' for f in tw_formats),
+        'twitter_photos_ok': all(f['photos_ok'] for f in tw_formats),
+        'twitter_short': [f['short'] for f in tw_formats] == ['1080P', '544P'],
+        'twitter_no_merge': tw_merge is False,
+        'twitter_notice_empty': tw_notice == '',
+        'split_count': len(sp_formats) == 2,
+        'split_merge': bool(sp_formats) and sp_formats[0]['transport'] == 'merge',
+        'split_short': bool(sp_formats) and sp_formats[0]['short'] == '1080P',
+        'split_audio': len(sp_formats) > 1 and sp_formats[1]['kind'] == 'audio' and sp_formats[1]['short'] == '128kbps',
+        'split_needs_merge': sp_merge is True,
+        'split_notice_empty': sp_notice == '',
+    }
+    failed = [name for name, passed in checks.items() if not passed]
+    return json.dumps({
+        'ok': not failed,
+        'bridge': BRIDGE_VERSION,
+        'failed': failed,
+        'twitter': {
+            'count': len(tw_formats),
+            'notice': tw_notice,
+            'needs_merge': tw_merge,
+            'items': [{'short': f['short'], 'transport': f['transport'], 'photos_ok': f['photos_ok']}
+                      for f in tw_formats],
+        },
+        'split': {
+            'count': len(sp_formats),
+            'needs_merge': sp_merge,
+            'items': [{'short': f['short'], 'transport': f['transport']} for f in sp_formats],
+        },
+    }, ensure_ascii=False)

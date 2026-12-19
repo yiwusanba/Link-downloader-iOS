@@ -62,7 +62,9 @@ enum FileNaming {
             return short.isEmpty ? "音频" : short
         }
         if format.height > 0 {
-            return format.fps >= 50 ? "\(format.height)P60" : "\(format.height)P"
+            // 竖屏视频按短边算（1080x1920 -> 1080P）
+            let shortSide = format.width > 0 ? min(format.width, format.height) : format.height
+            return format.fps >= 50 ? "\(shortSide)P60" : "\(shortSide)P"
         }
         let short = sanitize(format.short, maxLength: 12).replacingOccurrences(of: " ", with: "")
         return short.isEmpty ? "视频" : short
