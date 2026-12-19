@@ -104,7 +104,8 @@ jobs:
           require "Info.plist"                   '[ -f "$APP/Info.plist" ]'
           require "Frameworks/Python.framework/Python" '[ -f "$APP/Frameworks/Python.framework/Python" ]'
           require "python/lib/python3.14/os.py"  '[ -f "$APP/python/lib/python3.14/os.py" ]'
-          require "lib-dynload/_json.fwork"      '[ -f "$APP/python/lib/python3.14/lib-dynload/_json.fwork" ]'
+          echo "fwork placeholders: $(ls "$APP"/python/lib/python3.14/lib-dynload/*.fwork 2>/dev/null | wc -l | tr -d ' ')"
+          require "lib-dynload/_json*.fwork"      '[ -n "$(ls "$APP"/python/lib/python3.14/lib-dynload/_json*.fwork 2>/dev/null)" ]'
           require "Frameworks/_json.framework/_json" '[ -f "$APP/Frameworks/_json.framework/_json" ]'
           require "app/ld_ios.py"                '[ -f "$APP/app/ld_ios.py" ]'
           require "app/yt_dlp/__init__.py"       '[ -f "$APP/app/yt_dlp/__init__.py" ]'
@@ -144,6 +145,8 @@ jobs:
       # main 分支每次构建成功后，把最新 IPA 发布到一个滚动的 Release，
       # 方便直接下载：https://github.com/yiwusanba/jiangjieshi-ios/releases/latest/download/LinkDL-1.0.0-unsigned.ipa
       - name: Publish rolling latest build
+        id: release_latest
+        continue-on-error: true
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
