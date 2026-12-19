@@ -16,8 +16,10 @@ import re
 import sys
 import time
 import traceback
+import urllib.parse
+import urllib.request
 
-BRIDGE_VERSION = '1.0.1'
+BRIDGE_VERSION = '1.0.2'
 
 _URL_RE = re.compile(r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+", re.I)
 _BV_RE = re.compile(r'(?<![A-Za-z0-9])(BV1[0-9A-Za-z]{9})(?![A-Za-z0-9])')
@@ -46,6 +48,7 @@ _PHOTOS_OK_EXTS = ('mp4', 'mov', 'm4v')
 _HEADER_SKIP = {'host', 'content-length', 'accept-encoding', 'connection', 'range'}
 
 _QUIET = {'warnings': []}
+_COOKIE_FILE = ''  # 由 set_cookies() 设置：Swift 端每次解析前写入的临时 cookies.txt 路径
 
 
 class _Logger:
@@ -438,6 +441,7 @@ def _error_from_exception(exc, url=''):
     raw = str(exc) or type(exc).__name__
     low = raw.lower()
     head, detail = '解析失败', raw[:300]
+    need_login = False
     if 'unsupported url' in low:
         head = '暂不支持这个链接'
         detail = '解析内核里没有这个网站的规则。可以换成网页版的分享链接，或者换一个网站试试。'
@@ -447,9 +451,17 @@ def _error_from_exception(exc, url=''):
     elif any(k in low for k in ('http error 404', 'not found', 'does not exist', 'has been removed', 'been deleted')):
         head = '内容不可用'
         detail = '这个内容可能已被删除、设为私密，或者链接有误。'
-    elif any(k in low for k in ('sign in', 'login required', 'cookies', 'logged in', 'log in', 'authentication', 'http error 401')):
+    elif any(k in low for k in ('not a bot', 'unusual traffic', 'bot check')):
+        head = '需要登录或人机验证'
+        detail = ('YouTube 等平台要求登录或人机验证（常见于共享代理 IP）。'
+                  '可以到「设置 → 登录与 Cookie」保存登录状态后再试，或者换一个网络环境。')
+        need_login = True
+    elif any(k in low for k in ('sign in', 'login required', 'cookies', 'logged in', 'log in', 'authentication',
+                                'http error 401', 'members only', 'join this channel', 'premium members')):
         head = '需要登录后才能解析'
-        detail = '这个内容需要登录 / 会员才能查看。iOS 版暂不支持在应用内登录网站，可以换一个公开的内容试试。'
+        detail = ('这个内容需要登录 / 会员才能查看。可以到「设置 → 登录与 Cookie」应用内登录，'
+                  '或导入电脑浏览器的 cookies.txt 后再解析。')
+        need_login = True
     elif any(k in low for k in ('private', 'unavailable', 'not available', 'http error 403', 'http error 451')):
         head = '内容不可用'
         detail = '这个内容可能已被删除、设为私密，或者在你的地区不可用。'
@@ -473,13 +485,14 @@ def _error_from_exception(exc, url=''):
         'raw': raw[:500],
         'warnings': tb[:500],
         'url': url,
+        'need_login': need_login,
     }, ensure_ascii=False)
 
 
 # --------------------------------------------------------------------------- 对外接口
 
 def _ydl_opts():
-    return {
+    opts = {
         'quiet': True,
         'no_warnings': True,
         'noprogress': True,
@@ -497,6 +510,10 @@ def _ydl_opts():
         'windowsfilenames': False,
         'logger': _Logger(),
     }
+    if _COOKIE_FILE and os.path.isfile(_COOKIE_FILE):
+        # Netscape 格式 cookies.txt；有登录 Cookie 时 yt-dlp 会自动切到已登录的 YouTube 客户端
+        opts['cookiefile'] = _COOKIE_FILE
+    return opts
 
 
 def _carry_param(url):
@@ -539,6 +556,229 @@ def _playlist_result(info, url):
     }, ensure_ascii=False)
 
 
+# --------------------------------------------------------------------------- 抖音分享页解析
+
+_MOBILE_UA = ('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 '
+              '(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1')
+_DOUYIN_HOSTS = ('douyin.com', 'iesdouyin.com')
+_DOUYIN_ID_RES = (
+    re.compile(r'/(?:share/)?video/(\d{15,25})'),
+    re.compile(r'/(?:share/)?note/(\d{15,25})'),
+    re.compile(r'[?&](?:modal_id|aweme_id|vid)=(\d{15,25})'),
+)
+_DOUYIN_HTML_ID_RE = re.compile(r'"(?:aweme_id|awemeId|group_id|groupId)"\s*:\s*"?(\d{15,25})')
+
+
+def _is_douyin_url(url):
+    try:
+        host = (urllib.parse.urlparse(url).hostname or '').lower()
+    except Exception:  # noqa: BLE001
+        return False
+    return any(host == h or host.endswith('.' + h) for h in _DOUYIN_HOSTS)
+
+
+def _douyin_video_id(url):
+    for pattern in _DOUYIN_ID_RES:
+        m = pattern.search(url or '')
+        if m:
+            return m.group(1)
+    return ''
+
+
+def _http_get_text(url, timeout=15, max_bytes=400000):
+    req = urllib.request.Request(url, headers={
+        'User-Agent': _MOBILE_UA,
+        'Accept': 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+    })
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        final_url = resp.geturl() or url
+        raw = resp.read(max_bytes)
+    return final_url, raw.decode('utf-8', errors='replace')
+
+
+def _slice_json_object(text, start):
+    """从 text[start]（应为 '{'）开始截取括号配对的完整 JSON 对象。"""
+    depth, in_str, esc = 0, False, False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == '\\':
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == '{':
+            depth += 1
+        elif ch == '}':
+            depth -= 1
+            if depth == 0:
+                return text[start:i + 1]
+    return ''
+
+
+def _find_douyin_item(html):
+    """从抖音分享页的 window._ROUTER_DATA 里取出作品信息。返回 (item, filter_list)。"""
+    idx = html.find('window._ROUTER_DATA')
+    if idx < 0:
+        return None, []
+    brace = html.find('{', idx)
+    if brace < 0:
+        return None, []
+    raw = _slice_json_object(html, brace)
+    if not raw:
+        return None, []
+    data = json.loads(raw)
+    loader = data.get('loaderData') or {}
+    for page in loader.values():
+        if not isinstance(page, dict):
+            continue
+        res = page.get('videoInfoRes')
+        if not isinstance(res, dict):
+            continue
+        items = res.get('item_list') or []
+        if items and isinstance(items[0], dict):
+            return items[0], res.get('filter_list') or []
+        return None, res.get('filter_list') or []
+    return None, []
+
+
+def _douyin_formats(item):
+    """把抖音作品整理成无水印 MP4 直链（play 接口按清晰度 302 到 CDN）。"""
+    video = item.get('video') or {}
+    play_addr = video.get('play_addr') or {}
+    uri = str(play_addr.get('uri') or '').strip()
+    if not uri:
+        for u in play_addr.get('url_list') or []:
+            m = re.search(r'[?&]video_id=([^&]+)', str(u))
+            if m:
+                uri = m.group(1)
+                break
+    if not uri:
+        return []
+
+    width = int(_num(video.get('width')))
+    height = int(_num(video.get('height')))
+    base_short = min(width, height) if width and height else 0
+    picked, seen = [], set()
+    for name, value in (('1080p', 1080), ('720p', 720), ('540p', 540)):
+        if base_short and value > base_short:
+            continue
+        target = min(value, base_short) if base_short else value
+        if target in seen:
+            continue
+        seen.add(target)
+        picked.append((name, target))
+    if not picked:
+        picked.append(('540p', base_short or 540))
+
+    headers = {'User-Agent': _MOBILE_UA, 'Referer': 'https://www.douyin.com/'}
+    formats = []
+    for name, target in picked:
+        if width and height and base_short:
+            scale = target / float(base_short)
+            w = max(1, int(round(width * scale)))
+            h = max(1, int(round(height * scale)))
+        else:
+            w, h = target, target
+        formats.append({
+            'format_id': f'douyin-{name}',
+            'url': f'https://aweme.snssdk.com/aweme/v1/play/?video_id={uri}&ratio={name}&line=0',
+            'ext': 'mp4',
+            'width': w,
+            'height': h,
+            'vcodec': 'avc1',
+            'acodec': 'mp4a',
+            'http_headers': headers,
+        })
+    return formats
+
+
+def _douyin_result(video_id, item):
+    formats = _douyin_formats(item)
+    if not formats:
+        if item.get('images'):
+            return {'ok': False, 'error': '图文作品暂不支持',
+                    'detail': '这是抖音的图文 / 图片作品，当前版本只支持下载视频。'}
+        return None
+
+    video = item.get('video') or {}
+    duration = _num(video.get('duration')) / 1000.0
+    cover = ''
+    for u in (video.get('cover') or {}).get('url_list') or []:
+        if isinstance(u, str) and u:
+            cover = ('https:' + u) if u.startswith('//') else u
+            break
+    author = item.get('author') or {}
+    parsed_formats, notice, needs_merge = _build_formats({'duration': duration, 'formats': formats})
+    title = (item.get('desc') or '').strip() or '抖音视频'
+    return {
+        'ok': True,
+        'kind': 'video',
+        'title': title[:200],
+        'uploader': (author.get('nickname') or '').strip() or (author.get('unique_id') or ''),
+        'duration': duration,
+        'thumbnail': cover,
+        'platform': '抖音',
+        'extractor': 'DouyinShare',
+        'webpage_url': f'https://www.douyin.com/video/{video_id}',
+        'formats': parsed_formats,
+        'notice': notice,
+        'needs_merge': needs_merge,
+        'is_live': False,
+        'elapsed': 0,
+    }
+
+
+def _douyin_share_result(url):
+    """抖音专用解析：走分享页 _ROUTER_DATA，不依赖 yt-dlp 的签名接口和登录 Cookie。
+
+    返回结果 dict；不是抖音或无法识别时返回 None（调用方会回退到 yt-dlp）；
+    明确不可用（图文 / 已删除）时返回 ok=False 的 dict。
+    """
+    video_id = _douyin_video_id(url)
+    if not video_id:
+        # 短链（v.douyin.com/xxxx/）先跟随跳转，再尝试从地址或落地页里找作品 id
+        final_url, landing = _http_get_text(url)
+        video_id = _douyin_video_id(final_url)
+        if not video_id:
+            m = _DOUYIN_HTML_ID_RE.search(landing or '')
+            if m:
+                video_id = m.group(1)
+        if not video_id:
+            return None
+
+    _, html = _http_get_text(f'https://www.iesdouyin.com/share/video/{video_id}/')
+    item, filters = _find_douyin_item(html)
+    if not item:
+        if filters:
+            return {'ok': False, 'error': '内容不可用',
+                    'detail': '这个抖音作品可能已被删除、设为私密，或仅作者可见。'}
+        return None
+    return _douyin_result(video_id, item)
+
+
+# --------------------------------------------------------------------------- 对外接口
+
+@_json_entry
+def set_cookies(path=''):
+    """设置 Netscape 格式 cookies.txt 的路径；空字符串表示不使用 Cookie。
+
+    Swift 端每次解析前会把已保存的登录 Cookie 写到一个临时文件再调用这里。
+    """
+    global _COOKIE_FILE
+    path = (path or '').strip()
+    if path and os.path.isfile(path) and os.path.getsize(path) > 0:
+        _COOKIE_FILE = path
+        return json.dumps({'ok': True, 'cookies': True, 'bridge': BRIDGE_VERSION}, ensure_ascii=False)
+    _COOKIE_FILE = ''
+    return json.dumps({'ok': True, 'cookies': False, 'bridge': BRIDGE_VERSION}, ensure_ascii=False)
+
+
 @_json_entry
 def parse(text=''):
     """解析分享文本：返回视频信息 + 可选格式列表，或者播放列表，或者错误。"""
@@ -551,6 +791,18 @@ def parse(text=''):
             'detail': '把视频页面上的分享链接粘贴进来，比如 https://www.bilibili.com/video/BV… 或抖音分享文案。',
         }, ensure_ascii=False)
     url = urls[0]
+
+    started = time.time()
+    if _is_douyin_url(url):
+        try:
+            douyin = _douyin_share_result(url)
+        except Exception as exc:  # noqa: BLE001 - 分享页失败时回退到 yt-dlp
+            douyin = None
+            _QUIET['warnings'].append(f'douyin share fallback: {type(exc).__name__}: {exc}'[:240])
+        if isinstance(douyin, dict):
+            if douyin.get('ok'):
+                douyin['elapsed'] = round(time.time() - started, 2)
+            return json.dumps(douyin, ensure_ascii=False)
 
     import yt_dlp  # 延迟导入：让 App 启动更快，第一次解析时再加载
 
@@ -673,6 +925,63 @@ def selftest(_=''):
         'split_needs_merge': sp_merge is True,
         'split_notice_empty': sp_notice == '',
     }
+
+    # 抖音分享页：合成一份 _ROUTER_DATA，验证不依赖网络也能整理出无水印直链
+    dy_item = {
+        'aweme_id': '7000000000000000001',
+        'desc': '自检用抖音视频',
+        'author': {'nickname': '测试作者'},
+        'video': {
+            'duration': 15000, 'width': 1080, 'height': 1920,
+            'play_addr': {'uri': 'v0300selftest',
+                          'url_list': ['https://aweme.snssdk.com/aweme/v1/playwm/?video_id=v0300selftest&ratio=720p&line=0']},
+            'cover': {'url_list': ['https://p3.douyinpic.com/cover.jpeg']},
+        },
+    }
+    dy_html = ('<html><script>window._ROUTER_DATA = ' + json.dumps(
+        {'loaderData': {'video_(id)/page': {'videoInfoRes': {'item_list': [dy_item], 'filter_list': []}}}},
+        ensure_ascii=False) + ';</script></html>')
+    dy_found, _ = _find_douyin_item(dy_html)
+    dy = _douyin_result('7000000000000000001', dy_found) if dy_found else None
+    dy_formats = (dy or {}).get('formats') or []
+    checks.update({
+        'douyin_ok': bool(dy and dy.get('ok')),
+        'douyin_short': [f['short'] for f in dy_formats] == ['1080P', '720P', '540P'],
+        'douyin_direct_photos': bool(dy_formats) and all(
+            f['transport'] == 'direct' and f['photos_ok'] for f in dy_formats),
+        'douyin_no_watermark': bool(dy_formats) and all(
+            '/aweme/v1/play/' in f['url'] and 'playwm' not in f['url'] for f in dy_formats),
+        'douyin_duration': abs(_num((dy or {}).get('duration')) - 15.0) < 0.01,
+    })
+
+    # Cookie 注入：确认 yt-dlp 能从 Netscape cookies.txt 里读到 YouTube 登录 Cookie
+    cookie_ok, cookie_detail = False, ''
+    try:
+        import tempfile
+        import yt_dlp
+        with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False, encoding='utf-8') as fp:
+            fp.write('# Netscape HTTP Cookie File\n')
+            fp.write('.youtube.com\tTRUE\t/\tTRUE\t4102444800\tSAPISID\tsapisid_selftest\n')
+            fp.write('#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t4102444800\tLOGIN_INFO\tlogin_selftest\n')
+            cookie_path = fp.name
+        try:
+            set_cookies(cookie_path)
+            opts = _ydl_opts()
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                loaded = {c.name: c.value for c in ydl.cookiejar}
+            cookie_ok = (opts.get('cookiefile') == cookie_path
+                         and loaded.get('SAPISID') == 'sapisid_selftest'
+                         and loaded.get('LOGIN_INFO') == 'login_selftest')
+        finally:
+            set_cookies('')
+            try:
+                os.unlink(cookie_path)
+            except OSError:
+                pass
+    except Exception as exc:  # noqa: BLE001
+        cookie_detail = f'{type(exc).__name__}: {exc}'[:160]
+    checks['cookies_opt'] = cookie_ok
+
     failed = [name for name, passed in checks.items() if not passed]
     return json.dumps({
         'ok': not failed,
@@ -690,4 +999,11 @@ def selftest(_=''):
             'needs_merge': sp_merge,
             'items': [{'short': f['short'], 'transport': f['transport']} for f in sp_formats],
         },
+        'douyin': {
+            'ok': bool(dy and dy.get('ok')),
+            'count': len(dy_formats),
+            'items': [{'short': f['short'], 'transport': f['transport'], 'photos_ok': f['photos_ok']}
+                      for f in dy_formats],
+        },
+        'cookies': {'ok': cookie_ok, 'detail': cookie_detail},
     }, ensure_ascii=False)

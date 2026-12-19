@@ -382,6 +382,13 @@ final class DownloadManager: NSObject, ObservableObject {
             request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
         }
         request.setValue("*/*", forHTTPHeaderField: "Accept")
+        // 登录后才能拿到的媒体地址（如抖音登录态）可能校验 Cookie：按域名匹配补上
+        if request.value(forHTTPHeaderField: "Cookie") == nil {
+            let cookie = CookieVault.shared.cookieHeader(for: url)
+            if !cookie.isEmpty {
+                request.setValue(cookie, forHTTPHeaderField: "Cookie")
+            }
+        }
         return request
     }
 

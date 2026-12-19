@@ -26,6 +26,33 @@
 - 播放列表（合集）识别：列出条目，点选后再解析单个视频
 - 解析历史、已完成下载记录（重启后仍可分享 / 存相册 / 删除）
 - 内置诊断页：查看内嵌 Python、yt-dlp、OpenSSL、CA 证书、提取器数量
+- **登录与 Cookie**（设置 → 登录与 Cookie）：
+  - 应用内网页登录：抖音、YouTube、哔哩哔哩、X、TikTok，登录后一键保存 Cookie 只存在本机
+  - 导入电脑浏览器导出的 `cookies.txt`（Netscape 格式）：从「文件」选择，或直接粘贴文本
+  - 解析时 Cookie 自动交给 yt-dlp（有 YouTube 登录 Cookie 时自动切换到已登录客户端），下载媒体时按域名自动补 `Cookie` 请求头
+  - 解析失败若是「需要登录 / 人机验证」，失败卡片上会直接出现「去登录 / 导入 Cookie」按钮
+- **抖音免登录解析**：`www.douyin.com/video/…`、`v.douyin.com` 短链、`modal_id=…` 链接优先走内置的分享页解析，直接列出 **无水印 1080P / 720P / 540P** 直链（失败时回退 yt-dlp）
+
+## 抖音无需登录，YouTube 需要 Cookie
+
+| 平台 | 需要登录吗 | 说明 |
+| --- | --- | --- |
+| 抖音 | 不需要 | 公开视频走内置分享页解析（读取 `iesdouyin.com/share/video/<id>/` 的 `_ROUTER_DATA`），不需要 Cookie、不依赖签名接口；图文 / 图片作品暂不支持 |
+| YouTube | 视情况 | 公开视频一般可直接解析；若提示「需要登录或人机验证」（共享代理 IP 常见），到「设置 → 登录与 Cookie」保存登录状态 |
+| 哔哩哔哩 / X / TikTok | 部分内容 | 会员、年龄限制或仅登录可见的内容，登录后解析 |
+
+### 两种保存登录状态的方式
+
+1. **应用内登录**（推荐给抖音、哔哩哔哩、X、TikTok）
+   「设置 → 登录与 Cookie」→ 点平台 → 在内置网页里登录 → 点右上角「保存登录状态」。
+   内置网页使用临时数据存储，保存后只把 Cookie 写入本机的 `cookies.json`。
+2. **导入 `cookies.txt`**（推荐给 YouTube）
+   Google 经常禁止 App 内置网页登录（提示「此浏览器或应用可能不安全」）。在电脑浏览器安装
+   「Get cookies.txt LOCALLY」扩展 → 登录 <https://www.youtube.com> → 导出 `cookies.txt` →
+   传到手机（微信 / 隔空投送 / iCloud 云盘）→ 在「登录与 Cookie」里从「文件」导入，或复制内容后粘贴导入。
+
+> Cookie 只保存在本机 `Application Support/LinkDL/cookies.json`，不会上传。点「清除全部登录状态」可随时删除。
+> 登录 Cookie 有效期由平台决定（YouTube 的登录状态通常可维持较长时间）；过期后重新保存即可。
 
 ## 仓库结构
 
@@ -38,6 +65,8 @@ ios/
     AppStore.swift                解析状态、历史、诊断
     DownloadManager.swift         下载队列、进度、合并调度、记录持久化
     PythonBridge.swift            Swift ↔ 内嵌 CPython 桥（通过 python_bridge.c）
+    CookieVault.swift             登录 Cookie 仓库：Netscape 解析 / 导出、持久化、按域名匹配 Cookie 头
+    LoginView.swift               登录与 Cookie 页面、应用内 WKWebView 登录、粘贴导入
     python_bridge.c / .h          初始化 CPython 3.14 并调用 ld_ios.py
     MediaMerger.swift             AVFoundation 合并音视频
     PhotoSaver.swift              PhotoKit 保存相册
@@ -46,7 +75,7 @@ ios/
     SelfTestView.swift            --selftest 启动参数：模拟器自检模式（CI 用）
     Assets.xcassets               图标（构建时由脚本生成）与颜色
   app/
-    ld_ios.py                     iOS 端 Python 桥：parse() / ping()，返回 JSON
+    ld_ios.py                     iOS 端 Python 桥：parse() / ping() / selftest() / set_cookies()，返回 JSON
   scripts/
     prepare.sh                    下载 Python.xcframework、yt-dlp、certifi CA 证书
     make_icon.py                  纯 Python 生成全套 AppIcon PNG
@@ -73,7 +102,7 @@ tools/
 3. `xcodegen generate`：生成 `LinkDL.xcodeproj`
 4. `xcodebuild` Release（`iphoneos`，`CODE_SIGNING_ALLOWED=NO`）构建未签名 App
 5. 检查 App 包内 Python 运行时 / yt-dlp / 证书是否齐全，打包成 `Payload/LinkDL.app` 的未签名 IPA 并上传
-6. 在 iOS 模拟器里安装并运行自检（`--selftest`）：启动内嵌 Python、导入 yt-dlp、尝试解析一个 B 站视频，输出 `LD_SELFTEST_RESULT: PASS/FAIL`（这一步失败不影响已产出的 IPA）
+6. 在 iOS 模拟器里安装并运行自检（`--selftest`）：启动内嵌 Python、导入 yt-dlp、离线验证格式分类（X/Twitter 直链、分轨合并、抖音分享页合成数据）、验证 Cookie 仓库与 yt-dlp 读取 `cookiefile`，输出 `LD_SELFTEST_RESULT: PASS/FAIL`（这一步失败不影响已产出的 IPA）
 
 ## 安装未签名 IPA
 
@@ -130,18 +159,19 @@ python3 tools/dev_test.py "https://www.bilibili.com/video/BV1GJ411x7h7"
 
 ```
 SwiftUI (输入链接)
-   │  PythonBridge.call("parse", text)
+   │  PythonBridge.parse(text)：先把 CookieVault 的 Cookie 写成临时 cookies.txt → ld_ios.set_cookies(path)
    ▼
 python_bridge.c ── PyGILState_Ensure → import ld_ios → ld_ios.parse(text)
    │                                   └─ 初始化时设 PYTHONHOME、SSL_CERT_FILE，搜索路径 = stdlib + lib-dynload + app
    ▼
-ld_ios.py ── yt-dlp extract_info(download=False)
-   │  整理格式：音视频合一 / 「画面+声音」自动合并 / 仅音频；错误转成中文提示
+ld_ios.py ── 抖音链接 → 分享页解析（iesdouyin.com/share/video/<id>/ 的 _ROUTER_DATA → aweme/v1/play 无水印直链）
+   │         └─ 其他链接 → yt-dlp extract_info(download=False)，opts 里带 cookiefile（如有 Cookie）
+   │  整理格式：音视频合一 / 「画面+声音」自动合并 / 仅音频；错误转成中文提示（need_login 标记需要登录）
    ▼
 JSON ── Swift Codable (ParseResponse / MediaFormat)
    │
    ▼
-DownloadManager（URLSession 原生下载，带 http_headers）
+DownloadManager（URLSession 原生下载，带 http_headers；无 Cookie 头时按域名补 CookieVault 的 Cookie）
    ├─ transport == "direct" → 直接移动到 Documents/Downloads
    └─ transport == "merge"  → 先下载画面，再下载声音 → MediaMerger（AVAssetExportSession）→ MP4
                                    │
@@ -158,7 +188,7 @@ DownloadManager（URLSession 原生下载，带 http_headers）
 
 ## 已知限制
 
-- **不支持在 App 内登录网站**：需要登录 / 会员 / 验证码的内容无法解析（与安卓版相同的取舍）
+- **登录有前提**：YouTube 等平台可能不允许 App 内置网页登录（需改用导入 `cookies.txt`），部分账号还会触发人机验证 / PO Token 检查；共享代理 IP 被风控时即使有 Cookie 也可能失败。抖音已内置免登录分享页解析，但**抖音图文 / 图片作品**与私密、仅好友可见的作品不支持
 - **高清分轨限制**：设备端只合并 H.264 / H.265 的 MP4 系画面 + m4a / aac 声音。B 站 1080P+ 常见的 VP9 / AV1 分轨、以及 YouTube 的高清 VP9 / AV1 画面无法在设备上合并，界面会给出提示并只列出可用选项
 - **不支持 m3u8 / DASH 分片流媒体、直播录制**
 - 下载需要保持 App 在前台；未实现后台传输

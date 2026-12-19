@@ -206,7 +206,7 @@ struct TipsCard: View {
             tipRow(index: "2", title: "粘贴并解析", detail: "粘贴到上方输入框，点击「开始解析」")
             tipRow(index: "3", title: "选择格式下载", detail: "选好清晰度后开始下载；完成后文件存到「文件」App，并自动保存一份到相册（可在设置里关闭）")
             Divider()
-            Text("解析能力来自 yt-dlp，支持 B 站、YouTube、抖音等上千个网站。需要登录、付费或仅提供分片流媒体（如部分 VP9 / AV1 高清画面）的内容可能无法下载。请仅下载你有权保存的内容。")
+            Text("解析能力来自 yt-dlp，支持 B 站、YouTube、抖音等上千个网站。抖音链接已内置免登录解析（无水印 1080P / 720P / 540P）。YouTube 等平台若提示需要登录或人机验证，可到「设置 → 登录与 Cookie」应用内登录或导入 cookies.txt。需要付费或仅提供分片流媒体（如部分 VP9 / AV1 高清画面）的内容可能无法下载。请仅下载你有权保存的内容。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -265,6 +265,7 @@ struct FailureCard: View {
     let failure: ParseFailure
     let onRetry: () -> Void
     @State private var showRaw = false
+    @State private var showLogin = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -297,13 +298,42 @@ struct FailureCard: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            Button(action: onRetry) {
-                Label("重新解析", systemImage: "arrow.clockwise")
-                    .font(.subheadline.weight(.semibold))
+            if failure.needLogin {
+                Button {
+                    showLogin = true
+                } label: {
+                    Label("去登录 / 导入 Cookie", systemImage: "person.badge.key.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.indigo)
+
+                Button(action: onRetry) {
+                    Label("重新解析", systemImage: "arrow.clockwise")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(Theme.indigo)
+            } else {
+                Button(action: onRetry) {
+                    Label("重新解析", systemImage: "arrow.clockwise")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.indigo)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Theme.indigo)
         }
         .card()
+        .sheet(isPresented: $showLogin) {
+            // 保存好登录状态后自动收起并重新解析一次
+            LoginHubView {
+                showLogin = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    onRetry()
+                }
+            }
+        }
     }
 }

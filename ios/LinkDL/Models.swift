@@ -60,6 +60,7 @@ struct ParseResponse: Decodable {
     let elapsed: Double?
     let entries: [PlaylistEntry]?
     let count: Int?
+    let needLogin: Bool?
 
     // ping
     let python: String?
@@ -76,6 +77,7 @@ struct ParseFailure: Equatable {
     let error: String
     let detail: String
     let raw: String
+    var needLogin: Bool = false
 }
 
 enum ParsePhase {

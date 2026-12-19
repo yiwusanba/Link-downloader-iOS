@@ -68,7 +68,10 @@ final class PythonBridge {
     }
 
     func parse(_ text: String) throws -> ParseResponse {
-        try decode(ParseResponse.self, "parse", text)
+        // 每次解析前把已保存的登录 Cookie 写成临时 cookies.txt 交给 yt-dlp；没有 Cookie 时传空路径清除
+        let cookiePath = CookieVault.shared.writeNetscapeFileForBridge()
+        _ = try? call("set_cookies", cookiePath)
+        return try decode(ParseResponse.self, "parse", text)
     }
 
     func ping() throws -> ParseResponse {

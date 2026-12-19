@@ -83,7 +83,8 @@ final class AppStore: ObservableObject {
                 phase = .failed(ParseFailure(
                     error: response.error ?? "解析失败",
                     detail: response.detail ?? "",
-                    raw: response.raw ?? ""
+                    raw: response.raw ?? "",
+                    needLogin: response.needLogin ?? false
                 ))
             } else if response.kind == "playlist" {
                 phase = .playlist(response)

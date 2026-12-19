@@ -17,11 +17,23 @@ struct ClassifierSelfTest: Decodable {
         let items: [Item]?
     }
 
+    struct Douyin: Decodable {
+        let ok: Bool?
+        let count: Int?
+    }
+
+    struct Cookies: Decodable {
+        let ok: Bool?
+        let detail: String?
+    }
+
     let ok: Bool?
     let bridge: String?
     let failed: [String]?
     let twitter: Scenario?
     let split: Scenario?
+    let douyin: Douyin?
+    let cookies: Cookies?
     let error: String?
     let detail: String?
     let traceback: String?
@@ -118,13 +130,18 @@ struct SelfTestView: View {
             let items = (classify.twitter?.items ?? []).map {
                 "\($0.short)/\($0.transport)/photos=\($0.photosOk ?? false)"
             }.joined(separator: ",")
-            emit("LD_SELFTEST_CLASSIFY ok=\(ok) bridge=\(classify.bridge ?? "nil") twitter_count=\(classify.twitter?.count ?? 0) twitter_needs_merge=\(classify.twitter?.needsMerge ?? false) twitter_items=[\(items)] failed=\(flatten((classify.failed ?? []).joined(separator: ","))) error=\(classify.error ?? "none") detail=\(flatten(classify.detail ?? "none"))")
+            emit("LD_SELFTEST_CLASSIFY ok=\(ok) bridge=\(classify.bridge ?? "nil") twitter_count=\(classify.twitter?.count ?? 0) twitter_needs_merge=\(classify.twitter?.needsMerge ?? false) twitter_items=[\(items)] douyin_ok=\(classify.douyin?.ok ?? false) douyin_count=\(classify.douyin?.count ?? 0) py_cookies=\(classify.cookies?.ok ?? false) failed=\(flatten((classify.failed ?? []).joined(separator: ","))) error=\(classify.error ?? "none") detail=\(flatten(classify.detail ?? "none"))")
             if let traceback = classify.traceback, !traceback.isEmpty {
                 emit("LD_SELFTEST_CLASSIFY_TRACEBACK " + flatten(traceback))
             }
         } catch {
             emit("LD_SELFTEST_CLASSIFY_ERROR \(flatten(error.localizedDescription))")
         }
+
+        // Cookie 仓库离线自检：Netscape 解析 / 导出、按域名匹配 Cookie 头、持久化与清除
+        let cookieTest = CookieVault.runSelfTest()
+        let cookiesOK = cookieTest.ok
+        emit("LD_SELFTEST_COOKIES ok=\(cookieTest.ok) count=\(cookieTest.count) failed=\(flatten(cookieTest.failed.joined(separator: ",")))")
 
         let url = SelfTest.targetURL ?? "https://www.bilibili.com/video/BV1GJ411x7h7"
         do {
@@ -138,7 +155,7 @@ struct SelfTestView: View {
             emit("LD_SELFTEST_PARSE_ERROR \(flatten(error.localizedDescription))")
         }
 
-        let passed = pingOK && classifyOK
+        let passed = pingOK && classifyOK && cookiesOK
         emit("LD_SELFTEST_RESULT: \(passed ? "PASS" : "FAIL")")
         try? await Task.sleep(nanoseconds: 500_000_000)
         exit(passed ? 0 : 1)

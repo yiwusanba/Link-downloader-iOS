@@ -3,10 +3,12 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var downloads: DownloadManager
+    @StateObject private var vault = CookieVault.shared
 
     @State private var filesCount = 0
     @State private var filesBytes: Int64 = 0
     @State private var showTraceback = false
+    @State private var showLogin = false
 
     var body: some View {
         NavigationStack {
@@ -50,7 +52,42 @@ struct SettingsView: View {
                 } header: {
                     Text("解析内核")
                 } footer: {
-                    Text("解析由内嵌的 Python 3.14 + yt-dlp 完成；下载、合并音视频与保存相册使用 iOS 原生框架。")
+                    Text("解析由内嵌的 Python 3.14 + yt-dlp 完成；保存的登录 Cookie 会在解析前写入临时 cookies.txt 交给 yt-dlp。下载、合并音视频与保存相册使用 iOS 原生框架。")
+                }
+
+                Section {
+                    Button {
+                        showLogin = true
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "person.badge.key.fill")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Color.white)
+                                .frame(width: 34, height: 34)
+                                .background(Theme.indigo)
+                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("登录与 Cookie")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                Text(vault.count > 0
+                                     ? "已保存 \(vault.count) 条登录 Cookie"
+                                     : "应用内登录，或导入电脑浏览器的 cookies.txt")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.tertiaryLabel)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .buttonStyle(.plain)
+                } header: {
+                    Text("账号")
+                } footer: {
+                    Text("抖音、YouTube、哔哩哔哩等平台需要登录才能查看的内容，可以先在这里保存登录状态再解析。Cookie 只保存在本机，不会上传。")
                 }
 
                 Section {
@@ -71,7 +108,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    LabeledContent("版本", value: "1.0.0 (2)")
+                    LabeledContent("版本", value: "1.0.0 (3)")
                     LabeledContent("开源协议", value: "GPL-3.0")
                     Link(destination: URL(string: "https://github.com/MoyerZhang-Claude/link-downloader")!) {
                         linkRow(title: "原项目", value: "MoyerZhang-Claude/link-downloader")
@@ -95,6 +132,9 @@ struct SettingsView: View {
                 if store.pingInfo == nil && !store.pinging {
                     store.runPing()
                 }
+            }
+            .sheet(isPresented: $showLogin) {
+                LoginHubView()
             }
         }
     }
