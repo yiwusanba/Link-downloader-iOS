@@ -19,7 +19,7 @@ env:
   APP_NAME: LinkDL
   SCHEME: LinkDL
   BUNDLE_ID: com.videodl.ios
-  VERSION: "1.0.0"
+  VERSION: "1.0.4"
 
 jobs:
   build:
@@ -29,6 +29,17 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Check version consistency
+        run: |
+          set -euo pipefail
+          SPEC_VERSION=$(sed -n 's/.*CFBundleShortVersionString: *"\([^"]*\)".*/\1/p' ios/project.yml)
+          SPEC_BUILD=$(sed -n 's/.*CFBundleVersion: *"\([^"]*\)".*/\1/p' ios/project.yml)
+          echo "project.yml version: ${SPEC_VERSION} (${SPEC_BUILD}); workflow VERSION: ${VERSION}"
+          if [ "$SPEC_VERSION" != "$VERSION" ]; then
+            echo "::error title=Version mismatch::ios/project.yml CFBundleShortVersionString=${SPEC_VERSION} but workflow env VERSION=${VERSION} (update one of them)"
+            exit 1
+          fi
 
       - name: Show toolchain versions
         run: |
@@ -145,15 +156,16 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # main 分支每次构建成功后，把最新 IPA 发布到一个滚动的 Release，
-      # 方便直接下载：https://github.com/yiwusanba/jiangjieshi-ios/releases/latest/download/LinkDL-1.0.0-unsigned.ipa
+      # main 分支每次构建成功后，把最新 IPA 发布到一个滚动的 Release（latest-build），
+      # 方便直接下载：https://github.com/yiwusanba/Link-downloader-iOS/releases/latest/download/LinkDL-1.0.4-unsigned.ipa
       - name: Publish rolling latest build
         id: release_latest
         continue-on-error: true
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-build
+          target_commitish: ${{ github.sha }}
           name: 最新构建（未签名 IPA）
           make_latest: true
           files: |
@@ -165,6 +177,33 @@ jobs:
             这是 `main` 分支最近一次构建的 **未签名** `.ipa`，需要用 Sideloadly、AltStore、爱思助手等工具以你自己的 Apple ID 重签后安装。
 
             - 版本：${{ env.VERSION }}
+            - 源码提交：`${{ github.sha }}`
+            - Bundle ID：`${{ env.BUNDLE_ID }}`
+            - 系统要求：iOS 16.0 及以上
+            - 构建来源：GitHub Actions 运行 [#${{ github.run_number }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
+
+            下载：`LinkDL-${{ env.VERSION }}-unsigned.ipa`（SHA-256 见 `SHA256SUMS.txt`）。
+            详细说明与安装步骤见 [README](https://github.com/${{ github.repository }}#readme)。
+
+      # 每次 main 分支构建都额外发布一个带版本号的 Release（如 v1.0.4），历史版本可在 Releases 页面回看并下载
+      - name: Publish versioned GitHub Release
+        id: release_version
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          name: v${{ env.VERSION }}（未签名 IPA）
+          make_latest: true
+          files: |
+            dist/*.ipa
+            dist/SHA256SUMS.txt
+          body: |
+            ## 链接解析下载器 iOS 版 v${{ env.VERSION }}（未签名 IPA）
+
+            每次推送到 `main` 都会自动构建并发布到这里；这是 **未签名** `.ipa`，需要用 Sideloadly、AltStore、爱思助手等工具以你自己的 Apple ID 重签后安装。
+
+            - 版本：v${{ env.VERSION }}
             - 源码提交：`${{ github.sha }}`
             - Bundle ID：`${{ env.BUNDLE_ID }}`
             - 系统要求：iOS 16.0 及以上

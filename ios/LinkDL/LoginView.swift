@@ -18,31 +18,31 @@ struct LoginPlatform: Identifiable, Hashable {
             id: "douyin", name: "抖音", icon: "music.note.tv.fill",
             tint: Color(red: 0.12, green: 0.12, blue: 0.15),
             url: URL(string: "https://www.douyin.com/")!,
-            hint: "抖音公开视频现在不登录也能解析；登录后保存一份 Cookie 可以作为备用。在网页里登录后点右上角「保存登录状态」。"
+            hint: "应用内登录已强制使用桌面版（PC）网页。抖音公开视频不登录也能解析，登录后保存一份 Cookie 可以作为备用。在网页里登录后点右上角「保存登录状态」。"
         ),
         LoginPlatform(
             id: "youtube", name: "YouTube", icon: "play.rectangle.fill",
             tint: Theme.red,
             url: URL(string: "https://www.youtube.com/")!,
-            hint: "Google 经常不允许在 App 内置网页里登录。如果看到「此浏览器或应用可能不安全」，请关闭后用「导入 cookies.txt」。"
+            hint: "应用内登录已强制使用桌面版（PC）网页。Google 经常不允许在 App 内置网页里登录，如果看到「此浏览器或应用可能不安全」，请关闭后用「导入 cookies.txt」。"
         ),
         LoginPlatform(
             id: "bilibili", name: "哔哩哔哩", icon: "tv.fill",
             tint: Color(red: 0.98, green: 0.45, blue: 0.62),
             url: URL(string: "https://www.bilibili.com/")!,
-            hint: "登录后可以解析会员 / 需要登录才能看的内容。保存后回到解析页重试。"
+            hint: "应用内登录已强制使用桌面版（PC）网页。登录后可以解析会员 / 需要登录才能看的内容。保存后回到解析页重试。"
         ),
         LoginPlatform(
             id: "x", name: "X（Twitter）", icon: "at",
             tint: Color(red: 0.14, green: 0.16, blue: 0.20),
             url: URL(string: "https://x.com/")!,
-            hint: "用于需要登录才能查看的帖子；公开视频无需登录。X 需要代理（VPN）才能加载。"
+            hint: "应用内登录已强制使用桌面版（PC）网页，用于需要登录才能查看的帖子；公开视频无需登录。X 需要代理（VPN）才能加载。"
         ),
         LoginPlatform(
             id: "tiktok", name: "TikTok", icon: "music.note",
             tint: Theme.violet,
             url: URL(string: "https://www.tiktok.com/")!,
-            hint: "在网页里登录后保存登录状态。TikTok 需要代理（VPN）才能加载。"
+            hint: "应用内登录已强制使用桌面版（PC）网页。在网页里登录后保存登录状态。TikTok 需要代理（VPN）才能加载。"
         )
     ]
 }
@@ -113,7 +113,7 @@ struct LoginHubView: View {
                 } header: {
                     Text("应用内登录")
                 } footer: {
-                    Text("在应用内打开的网页里登录对应网站，登录完成后点右上角「保存登录状态」。Cookie 只保存在本机，用于解析和下载，不会上传到其他地方。")
+                    Text("应用内登录会强制使用桌面版（PC）网页（桌面版 Safari 内核标识），兼容只支持电脑版登录的网站；在网页里登录完成后点右上角「保存登录状态」。Cookie 只保存在本机，用于解析和下载，不会上传到其他地方。")
                 }
 
                 Section {
@@ -279,11 +279,16 @@ struct CookiePasteView: View {
 // MARK: - 应用内网页登录
 
 final class WebLoginModel: ObservableObject {
+    /// 桌面版 Safari 的 User-Agent：让网站在应用内网页里返回电脑版（PC）页面，而不是手机版。
+    static let desktopUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15"
+
     let dataStore = WKWebsiteDataStore.nonPersistent()
     @Published var isLoading = true
     @Published var title = ""
     @Published var loadError: String?
     @Published var saving = false
+    /// 默认强制桌面版网页（PC），遇到只支持手机版的网站时可以手动切回手机版
+    @Published var desktopMode = true
 }
 
 struct WebLoginView: View {
@@ -301,10 +306,13 @@ struct WebLoginView: View {
                     WebView(
                         url: platform.url,
                         dataStore: model.dataStore,
+                        desktop: model.desktopMode,
                         isLoading: $model.isLoading,
                         title: $model.title,
                         loadError: $model.loadError
                     )
+                    // 切换桌面版 / 手机版时用新的配置重建 WKWebView
+                    .id(model.desktopMode ? "desktop" : "mobile")
                     if model.isLoading {
                         ProgressView()
                             .controlSize(.small)
@@ -332,6 +340,25 @@ struct WebLoginView: View {
 
     private var hintBar: some View {
         VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: model.desktopMode ? "desktopcomputer" : "iphone")
+                    .font(.caption)
+                    .foregroundStyle(model.desktopMode ? Theme.indigo : .secondary)
+                Text(model.desktopMode ? "已强制桌面版网页（PC）" : "当前为手机版网页")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(model.desktopMode ? Theme.indigo : .secondary)
+                Spacer(minLength: 8)
+                Button(model.desktopMode ? "改用手机版" : "改用桌面版") {
+                    saveNotice = nil
+                    model.loadError = nil
+                    model.isLoading = true
+                    model.desktopMode.toggle()
+                }
+                .font(.caption.weight(.medium))
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .tint(Theme.indigo)
+            }
             Text(platform.hint)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -379,6 +406,8 @@ struct WebLoginView: View {
 private struct WebView: UIViewRepresentable {
     let url: URL
     let dataStore: WKWebsiteDataStore
+    /// true：强制电脑版页面（桌面 UA + 桌面排版）；false：手机版页面
+    let desktop: Bool
     @Binding var isLoading: Bool
     @Binding var title: String
     @Binding var loadError: String?
@@ -390,7 +419,14 @@ private struct WebView: UIViewRepresentable {
         config.websiteDataStore = dataStore
         config.allowsInlineMediaPlayback = true
         config.defaultWebpagePreferences.allowsContentJavaScript = true
+        if desktop {
+            // 请求桌面版网页：配合下面的桌面版 Safari UA，让只支持 PC 登录的网站也返回电脑版页面
+            config.defaultWebpagePreferences.preferredContentMode = .desktop
+        }
         let webView = WKWebView(frame: .zero, configuration: config)
+        if desktop {
+            webView.customUserAgent = WebLoginModel.desktopUserAgent
+        }
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true

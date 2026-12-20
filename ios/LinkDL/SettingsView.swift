@@ -87,7 +87,7 @@ struct SettingsView: View {
                 } header: {
                     Text("账号")
                 } footer: {
-                    Text("抖音、YouTube、哔哩哔哩等平台需要登录才能查看的内容，可以先在这里保存登录状态再解析。Cookie 只保存在本机，不会上传。")
+                    Text("抖音、YouTube、哔哩哔哩等平台需要登录才能查看的内容，可以先在这里保存登录状态再解析；应用内登录默认强制使用桌面版（PC）网页。Cookie 只保存在本机，不会上传。")
                 }
 
                 Section {
@@ -108,13 +108,13 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    LabeledContent("版本", value: "1.0.0 (3)")
+                    LabeledContent("版本", value: "1.0.4 (4)")
                     LabeledContent("开源协议", value: "GPL-3.0")
                     Link(destination: URL(string: "https://github.com/MoyerZhang-Claude/link-downloader")!) {
                         linkRow(title: "原项目", value: "MoyerZhang-Claude/link-downloader")
                     }
-                    Link(destination: URL(string: "https://github.com/yiwusanba/jiangjieshi-ios")!) {
-                        linkRow(title: "本项目源码", value: "yiwusanba/jiangjieshi-ios")
+                    Link(destination: URL(string: "https://github.com/yiwusanba/Link-downloader-iOS")!) {
+                        linkRow(title: "本项目源码", value: "yiwusanba/Link-downloader-iOS")
                     }
                 } header: {
                     Text("关于")

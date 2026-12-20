@@ -27,7 +27,7 @@
 - 解析历史、已完成下载记录（重启后仍可分享 / 存相册 / 删除）
 - 内置诊断页：查看内嵌 Python、yt-dlp、OpenSSL、CA 证书、提取器数量
 - **登录与 Cookie**（设置 → 登录与 Cookie）：
-  - 应用内网页登录：抖音、YouTube、哔哩哔哩、X、TikTok，登录后一键保存 Cookie 只存在本机
+  - 应用内网页登录：抖音、YouTube、哔哩哔哩、X、TikTok，**默认强制使用桌面版（PC）网页**（桌面 Safari UA + 桌面排版），也能按需一键切回手机版；登录后一键保存 Cookie 只存在本机
   - 导入电脑浏览器导出的 `cookies.txt`（Netscape 格式）：从「文件」选择，或直接粘贴文本
   - 解析时 Cookie 自动交给 yt-dlp（有 YouTube 登录 Cookie 时自动切换到已登录客户端），下载媒体时按域名自动补 `Cookie` 请求头
   - 解析失败若是「需要登录 / 人机验证」，失败卡片上会直接出现「去登录 / 导入 Cookie」按钮
@@ -45,9 +45,9 @@
 
 1. **应用内登录**（推荐给抖音、哔哩哔哩、X、TikTok）
    「设置 → 登录与 Cookie」→ 点平台 → 在内置网页里登录 → 点右上角「保存登录状态」。
-   内置网页使用临时数据存储，保存后只把 Cookie 写入本机的 `cookies.json`。
+   内置网页**默认强制桌面版（PC）网页**（`WKWebView` 设置桌面版 Safari 的 `customUserAgent` 与桌面排版模式），网站会返回电脑版页面，兼容只支持 PC 版登录的站点；如果某个网站只支持手机版，可以在页面顶部点「改用手机版」切换。内置网页使用临时数据存储，保存后只把 Cookie 写入本机的 `cookies.json`。
 2. **导入 `cookies.txt`**（推荐给 YouTube）
-   Google 经常禁止 App 内置网页登录（提示「此浏览器或应用可能不安全」）。在电脑浏览器安装
+   Google 经常禁止 App 内置网页登录（提示「此浏览器或应用可能不安全」，强制桌面版也无法绕过）。在电脑浏览器安装
    「Get cookies.txt LOCALLY」扩展 → 登录 <https://www.youtube.com> → 导出 `cookies.txt` →
    传到手机（微信 / 隔空投送 / iCloud 云盘）→ 在「登录与 Cookie」里从「文件」导入，或复制内容后粘贴导入。
 
@@ -66,7 +66,7 @@ ios/
     DownloadManager.swift         下载队列、进度、合并调度、记录持久化
     PythonBridge.swift            Swift ↔ 内嵌 CPython 桥（通过 python_bridge.c）
     CookieVault.swift             登录 Cookie 仓库：Netscape 解析 / 导出、持久化、按域名匹配 Cookie 头
-    LoginView.swift               登录与 Cookie 页面、应用内 WKWebView 登录、粘贴导入
+    LoginView.swift               登录与 Cookie 页面、应用内 WKWebView 登录（强制桌面版 PC 网页）、粘贴导入
     python_bridge.c / .h          初始化 CPython 3.14 并调用 ld_ios.py
     MediaMerger.swift             AVFoundation 合并音视频
     PhotoSaver.swift              PhotoKit 保存相册
@@ -88,21 +88,23 @@ tools/
 
 ## 获取 IPA（GitHub Actions）
 
-1. **直接下载**（main 分支每次构建成功后自动更新的滚动 Release）：
-   - 发布页：<https://github.com/yiwusanba/jiangjieshi-ios/releases/latest>
-   - 直链：<https://github.com/yiwusanba/jiangjieshi-ios/releases/latest/download/LinkDL-1.0.0-unsigned.ipa>
-   - 校验值：`LinkDL-1.0.0-unsigned.ipa` 旁边的 `SHA256SUMS.txt`
+1. **直接下载**（main 分支每次构建成功后都会自动上传到 Releases）：
+   - 发布页：<https://github.com/yiwusanba/Link-downloader-iOS/releases/latest>
+   - 直链：<https://github.com/yiwusanba/Link-downloader-iOS/releases/latest/download/LinkDL-1.0.4-unsigned.ipa>
+   - 校验值：`LinkDL-1.0.4-unsigned.ipa` 旁边的 `SHA256SUMS.txt`
+   - 每次构建会同时发布两个 Release：带版本号的 **`v1.0.4`**（历史版本可回看下载）和滚动的 **`latest-build`**（始终指向最新一次构建）
 2. 也可以打开仓库的 **Actions → Build IPA**，选择最近一次成功的运行，在页面底部 **Artifacts** 下载 `LinkDL-ipa`。
-3. 推送 `v*` 标签（例如 `v1.0.0`）时，工作流还会自动创建 GitHub Release 并附上 IPA。
+3. 推送 `v*` 标签（例如 `v1.0.4`）时，工作流也会自动创建/更新对应的 GitHub Release 并附上 IPA。
 
 工作流做的事情：
 
-1. `ios/scripts/prepare.sh`：下载 Python-Apple-support `3.14-b15`、yt-dlp `2026.12.12`、certifi CA 证书
-2. `ios/scripts/make_icon.py`：生成 AppIcon
-3. `xcodegen generate`：生成 `LinkDL.xcodeproj`
-4. `xcodebuild` Release（`iphoneos`，`CODE_SIGNING_ALLOWED=NO`）构建未签名 App
-5. 检查 App 包内 Python 运行时 / yt-dlp / 证书是否齐全，打包成 `Payload/LinkDL.app` 的未签名 IPA 并上传
-6. 在 iOS 模拟器里安装并运行自检（`--selftest`）：启动内嵌 Python、导入 yt-dlp、离线验证格式分类（X/Twitter 直链、分轨合并、抖音分享页合成数据）、验证 Cookie 仓库与 yt-dlp 读取 `cookiefile`，输出 `LD_SELFTEST_RESULT: PASS/FAIL`（这一步失败不影响已产出的 IPA）
+1. 校验 `ios/project.yml` 里的版本号与工作流 `VERSION` 一致（不一致会直接报错）
+2. `ios/scripts/prepare.sh`：下载 Python-Apple-support `3.14-b15`、yt-dlp `2026.12.12`、certifi CA 证书
+3. `ios/scripts/make_icon.py`：生成 AppIcon
+4. `xcodegen generate`：生成 `LinkDL.xcodeproj`
+5. `xcodebuild` Release（`iphoneos`，`CODE_SIGNING_ALLOWED=NO`）构建未签名 App
+6. 检查 App 包内 Python 运行时 / yt-dlp / 证书是否齐全，打包成 `Payload/LinkDL.app` 的未签名 IPA 并上传 Artifact、发布到 Releases（`v1.0.4` + `latest-build`）
+7. 在 iOS 模拟器里安装并运行自检（`--selftest`）：启动内嵌 Python、导入 yt-dlp、离线验证格式分类（X/Twitter 直链、分轨合并、抖音分享页合成数据）、验证 Cookie 仓库与 yt-dlp 读取 `cookiefile`，输出 `LD_SELFTEST_RESULT: PASS/FAIL`（这一步失败不影响已产出的 IPA）
 
 ## 安装未签名 IPA
 
@@ -188,7 +190,7 @@ DownloadManager（URLSession 原生下载，带 http_headers；无 Cookie 头时
 
 ## 已知限制
 
-- **登录有前提**：YouTube 等平台可能不允许 App 内置网页登录（需改用导入 `cookies.txt`），部分账号还会触发人机验证 / PO Token 检查；共享代理 IP 被风控时即使有 Cookie 也可能失败。抖音已内置免登录分享页解析，但**抖音图文 / 图片作品**与私密、仅好友可见的作品不支持
+- **登录有前提**：应用内登录已强制使用桌面版（PC）网页，但 YouTube 等 Google 系服务仍可能检测到内置网页而拒绝登录（需改用导入 `cookies.txt`），部分账号还会触发人机验证 / PO Token 检查；共享代理 IP 被风控时即使有 Cookie 也可能失败。抖音已内置免登录分享页解析，但**抖音图文 / 图片作品**与私密、仅好友可见的作品不支持
 - **高清分轨限制**：设备端只合并 H.264 / H.265 的 MP4 系画面 + m4a / aac 声音。B 站 1080P+ 常见的 VP9 / AV1 分轨、以及 YouTube 的高清 VP9 / AV1 画面无法在设备上合并，界面会给出提示并只列出可用选项
 - **不支持 m3u8 / DASH 分片流媒体、直播录制**
 - 下载需要保持 App 在前台；未实现后台传输
