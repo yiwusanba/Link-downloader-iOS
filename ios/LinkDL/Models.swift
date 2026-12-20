@@ -240,6 +240,23 @@ func formatSpeed(_ bytesPerSecond: Double) -> String {
     return formatBytes(Int64(bytesPerSecond)) + "/s"
 }
 
+/// 预计剩余时间：45 秒 / 1 分 23 秒 / 1 小时 5 分
+func formatRemainingTime(_ seconds: Double) -> String {
+    guard seconds.isFinite, seconds > 0 else { return "" }
+    let total = Int(seconds.rounded())
+    if total < 60 {
+        return "\(max(total, 1)) 秒"
+    }
+    if total < 3600 {
+        let m = total / 60
+        let s = total % 60
+        return s == 0 ? "\(m) 分钟" : "\(m) 分 \(s) 秒"
+    }
+    let h = total / 3600
+    let m = (total % 3600) / 60
+    return m == 0 ? "\(h) 小时" : "\(h) 小时 \(m) 分"
+}
+
 private let historyDateFormatter: DateFormatter = {
     let f = DateFormatter()
     f.locale = Locale(identifier: "zh_CN")

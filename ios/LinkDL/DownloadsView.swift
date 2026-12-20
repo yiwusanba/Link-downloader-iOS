@@ -154,7 +154,14 @@ struct DownloadRow: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            HStack {
+            HStack(spacing: 8) {
+                if let eta = task.estimatedRemainingSeconds {
+                    Label("预计剩余 \(formatRemainingTime(eta))", systemImage: "clock")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
                 Spacer(minLength: 0)
                 Button(role: .destructive) {
                     downloads.cancel(id: task.id)

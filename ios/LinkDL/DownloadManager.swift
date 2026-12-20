@@ -38,6 +38,14 @@ struct DownloadTask: Identifiable, Equatable {
     var canSaveToPhotos: Bool {
         format.photosOk && !format.isAudio
     }
+
+    /// 预计剩余秒数：仅在下载中、已知总大小且速度有效时提供（按当前平滑速度估算）。
+    var estimatedRemainingSeconds: Double? {
+        guard state == .downloading, totalBytes > 0, speed > 0 else { return nil }
+        let remaining = totalBytes - receivedBytes
+        guard remaining > 0 else { return nil }
+        return Double(remaining) / speed
+    }
 }
 
 // MARK: - 文件名

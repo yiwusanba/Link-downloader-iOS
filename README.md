@@ -19,7 +19,7 @@
   - **音视频合一**直链：下载完即可播放
   - **分轨自动合并**：画面（H.264 / H.265 的 MP4）与声音（m4a / aac）分开下载，再用系统 AVFoundation 合并成一个 MP4
   - **仅音频**：下载 m4a 等音频文件
-- 下载进度、速度、取消 / 重试；多任务同时下载
+- 下载进度、速度、**预计剩余时间**、取消 / 重试；多任务同时下载
 - 下载完成后：
   - 文件保存到「文件」App → 我的 iPhone → 链接解析下载器 → `Downloads`
   - 视频可自动存入系统相册（可在设置里关闭，也可手动单独保存）
@@ -91,11 +91,11 @@ tools/
 
 1. **直接下载**（main 分支每次构建成功后都会自动上传到 Releases）：
    - 发布页：<https://github.com/yiwusanba/Link-downloader-iOS/releases/latest>
-   - 直链：<https://github.com/yiwusanba/Link-downloader-iOS/releases/latest/download/LinkDL-1.0.5-unsigned.ipa>
-   - 校验值：`LinkDL-1.0.5-unsigned.ipa` 旁边的 `SHA256SUMS.txt`
-   - 每次构建会同时发布两个 Release：带版本号的 **`v1.0.5`**（历史版本可回看下载）和滚动的 **`latest-build`**（始终指向最新一次构建）
+   - 直链：<https://github.com/yiwusanba/Link-downloader-iOS/releases/latest/download/LinkDL-1.0.6-unsigned.ipa>
+   - 校验值：`LinkDL-1.0.6-unsigned.ipa` 旁边的 `SHA256SUMS.txt`
+   - 每次构建会同时发布两个 Release：带版本号的 **`v1.0.6`**（历史版本可回看下载）和滚动的 **`latest-build`**（始终指向最新一次构建）
 2. 也可以打开仓库的 **Actions → Build IPA**，选择最近一次成功的运行，在页面底部 **Artifacts** 下载 `LinkDL-ipa`。
-3. 推送 `v*` 标签（例如 `v1.0.5`）时，工作流也会自动创建/更新对应的 GitHub Release 并附上 IPA。
+3. 推送 `v*` 标签（例如 `v1.0.6`）时，工作流也会自动创建/更新对应的 GitHub Release 并附上 IPA。
 
 工作流做的事情：
 
@@ -104,7 +104,7 @@ tools/
 3. `ios/scripts/make_icon.py`：生成 AppIcon
 4. `xcodegen generate`：生成 `LinkDL.xcodeproj`
 5. `xcodebuild` Release（`iphoneos`，`CODE_SIGNING_ALLOWED=NO`）构建未签名 App
-6. 检查 App 包内 Python 运行时 / yt-dlp / 证书是否齐全，打包成 `Payload/LinkDL.app` 的未签名 IPA 并上传 Artifact、发布到 Releases（`v1.0.5` + `latest-build`）
+6. 检查 App 包内 Python 运行时 / yt-dlp / 证书是否齐全，打包成 `Payload/LinkDL.app` 的未签名 IPA 并上传 Artifact、发布到 Releases（`v1.0.6` + `latest-build`）
 7. 在 iOS 模拟器里安装并运行自检（`--selftest`）：启动内嵌 Python、导入 yt-dlp、离线验证格式分类（X/Twitter 直链、分轨合并、抖音视频与图文合成数据）、验证 Cookie 仓库与 yt-dlp 读取 `cookiefile`，输出 `LD_SELFTEST_RESULT: PASS/FAIL`（这一步失败不影响已产出的 IPA）
 
 ## 安装未签名 IPA
