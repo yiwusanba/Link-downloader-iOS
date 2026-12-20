@@ -1,6 +1,6 @@
 # 链接解析下载器 · iOS 版（LinkDL）
 
-[原项目 MoyerZhang-Claude/link-downloader](https://github.com/MoyerZhang-Claude/link-downloader) 的 iOS 移植版本：粘贴分享链接，解析出视频 / 音频的真实直链，选择清晰度后下载，自动合并音视频并保存到相册。
+[原项目 MoyerZhang-Claude/link-downloader](https://github.com/MoyerZhang-Claude/link-downloader) 的 iOS 移植版本：粘贴分享链接，解析出视频 / 音频的真实直链或图文作品的图片，选择清晰度后下载，自动合并音视频并保存到相册。
 
 - 前端：SwiftUI（iOS 16.0+，iPhone / iPad 通用）
 - 解析内核：内嵌 **CPython 3.14**（[beeware/Python-Apple-support](https://github.com/beeware/Python-Apple-support) 的 `Python.xcframework`，3.14-b15）+ **yt-dlp 2026.12.12**
@@ -24,6 +24,7 @@
   - 文件保存到「文件」App → 我的 iPhone → 链接解析下载器 → `Downloads`
   - 视频可自动存入系统相册（可在设置里关闭，也可手动单独保存）
 - 播放列表（合集）识别：列出条目，点选后再解析单个视频
+- 图文作品（抖音图文）：展示图片预览网格，可一键下载全部无水印图片（每张一个下载任务，存相册时 WebP 自动转 JPEG），并可单独下载背景音乐
 - 解析历史、已完成下载记录（重启后仍可分享 / 存相册 / 删除）
 - 内置诊断页：查看内嵌 Python、yt-dlp、OpenSSL、CA 证书、提取器数量
 - **登录与 Cookie**（设置 → 登录与 Cookie）：
@@ -31,13 +32,13 @@
   - 导入电脑浏览器导出的 `cookies.txt`（Netscape 格式）：从「文件」选择，或直接粘贴文本
   - 解析时 Cookie 自动交给 yt-dlp（有 YouTube 登录 Cookie 时自动切换到已登录客户端），下载媒体时按域名自动补 `Cookie` 请求头
   - 解析失败若是「需要登录 / 人机验证」，失败卡片上会直接出现「去登录 / 导入 Cookie」按钮
-- **抖音免登录解析**：`www.douyin.com/video/…`、`v.douyin.com` 短链、`modal_id=…` 链接优先走内置的分享页解析，直接列出 **无水印 1080P / 720P / 540P** 直链（失败时回退 yt-dlp）
+- **抖音免登录解析**：`www.douyin.com/video/…`、`www.douyin.com/note/…`、`v.douyin.com` 短链、`modal_id=…` 链接优先走内置的分享页解析：视频直接列出 **无水印 1080P / 720P / 540P** 直链（失败时回退 yt-dlp）；**图文作品**会识别为图文（不再误判成视频），可预览并一键下载全部 **无水印图片**（WebP 原图，保存相册时自动转成 JPEG），还能单独下载**背景音乐**（MP3）
 
 ## 抖音无需登录，YouTube 需要 Cookie
 
 | 平台 | 需要登录吗 | 说明 |
 | --- | --- | --- |
-| 抖音 | 不需要 | 公开视频走内置分享页解析（读取 `iesdouyin.com/share/video/<id>/` 的 `_ROUTER_DATA`），不需要 Cookie、不依赖签名接口；图文 / 图片作品暂不支持 |
+| 抖音 | 不需要 | 公开视频与图文走内置分享页解析（读取 `iesdouyin.com/share/video/<id>/` 的 `_ROUTER_DATA`），不需要 Cookie、不依赖签名接口；图文作品会识别 `images` 图片列表（无水印 WebP）与 `video.play_addr.uri` 里的背景音乐 MP3 |
 | YouTube | 视情况 | 公开视频一般可直接解析；若提示「需要登录或人机验证」（共享代理 IP 常见），到「设置 → 登录与 Cookie」保存登录状态 |
 | 哔哩哔哩 / X / TikTok | 部分内容 | 会员、年龄限制或仅登录可见的内容，登录后解析 |
 
@@ -69,7 +70,7 @@ ios/
     LoginView.swift               登录与 Cookie 页面、应用内 WKWebView 登录（强制桌面版 PC 网页）、粘贴导入
     python_bridge.c / .h          初始化 CPython 3.14 并调用 ld_ios.py
     MediaMerger.swift             AVFoundation 合并音视频
-    PhotoSaver.swift              PhotoKit 保存相册
+    PhotoSaver.swift              PhotoKit 保存相册（视频 / 图片，WebP 图片自动转 JPEG）
     Models.swift / Theme.swift / Components.swift
     HomeView.swift / ResultViews.swift / DownloadsView.swift / HistoryView.swift / SettingsView.swift
     SelfTestView.swift            --selftest 启动参数：模拟器自检模式（CI 用）
@@ -90,11 +91,11 @@ tools/
 
 1. **直接下载**（main 分支每次构建成功后都会自动上传到 Releases）：
    - 发布页：<https://github.com/yiwusanba/Link-downloader-iOS/releases/latest>
-   - 直链：<https://github.com/yiwusanba/Link-downloader-iOS/releases/latest/download/LinkDL-1.0.4-unsigned.ipa>
-   - 校验值：`LinkDL-1.0.4-unsigned.ipa` 旁边的 `SHA256SUMS.txt`
-   - 每次构建会同时发布两个 Release：带版本号的 **`v1.0.4`**（历史版本可回看下载）和滚动的 **`latest-build`**（始终指向最新一次构建）
+   - 直链：<https://github.com/yiwusanba/Link-downloader-iOS/releases/latest/download/LinkDL-1.0.5-unsigned.ipa>
+   - 校验值：`LinkDL-1.0.5-unsigned.ipa` 旁边的 `SHA256SUMS.txt`
+   - 每次构建会同时发布两个 Release：带版本号的 **`v1.0.5`**（历史版本可回看下载）和滚动的 **`latest-build`**（始终指向最新一次构建）
 2. 也可以打开仓库的 **Actions → Build IPA**，选择最近一次成功的运行，在页面底部 **Artifacts** 下载 `LinkDL-ipa`。
-3. 推送 `v*` 标签（例如 `v1.0.4`）时，工作流也会自动创建/更新对应的 GitHub Release 并附上 IPA。
+3. 推送 `v*` 标签（例如 `v1.0.5`）时，工作流也会自动创建/更新对应的 GitHub Release 并附上 IPA。
 
 工作流做的事情：
 
@@ -103,8 +104,8 @@ tools/
 3. `ios/scripts/make_icon.py`：生成 AppIcon
 4. `xcodegen generate`：生成 `LinkDL.xcodeproj`
 5. `xcodebuild` Release（`iphoneos`，`CODE_SIGNING_ALLOWED=NO`）构建未签名 App
-6. 检查 App 包内 Python 运行时 / yt-dlp / 证书是否齐全，打包成 `Payload/LinkDL.app` 的未签名 IPA 并上传 Artifact、发布到 Releases（`v1.0.4` + `latest-build`）
-7. 在 iOS 模拟器里安装并运行自检（`--selftest`）：启动内嵌 Python、导入 yt-dlp、离线验证格式分类（X/Twitter 直链、分轨合并、抖音分享页合成数据）、验证 Cookie 仓库与 yt-dlp 读取 `cookiefile`，输出 `LD_SELFTEST_RESULT: PASS/FAIL`（这一步失败不影响已产出的 IPA）
+6. 检查 App 包内 Python 运行时 / yt-dlp / 证书是否齐全，打包成 `Payload/LinkDL.app` 的未签名 IPA 并上传 Artifact、发布到 Releases（`v1.0.5` + `latest-build`）
+7. 在 iOS 模拟器里安装并运行自检（`--selftest`）：启动内嵌 Python、导入 yt-dlp、离线验证格式分类（X/Twitter 直链、分轨合并、抖音视频与图文合成数据）、验证 Cookie 仓库与 yt-dlp 读取 `cookiefile`，输出 `LD_SELFTEST_RESULT: PASS/FAIL`（这一步失败不影响已产出的 IPA）
 
 ## 安装未签名 IPA
 
@@ -166,7 +167,9 @@ SwiftUI (输入链接)
 python_bridge.c ── PyGILState_Ensure → import ld_ios → ld_ios.parse(text)
    │                                   └─ 初始化时设 PYTHONHOME、SSL_CERT_FILE，搜索路径 = stdlib + lib-dynload + app
    ▼
-ld_ios.py ── 抖音链接 → 分享页解析（iesdouyin.com/share/video/<id>/ 的 _ROUTER_DATA → aweme/v1/play 无水印直链）
+ld_ios.py ── 抖音链接 → 分享页解析（iesdouyin.com/share/video/<id>/ 的 _ROUTER_DATA）
+   │           ├─ 视频 → aweme/v1/play 无水印直链（1080P / 720P / 540P）
+   │           └─ 图文（images 非空）→ 无水印 WebP 图片列表 + video.play_addr.uri 里的背景音乐 MP3
    │         └─ 其他链接 → yt-dlp extract_info(download=False)，opts 里带 cookiefile（如有 Cookie）
    │  整理格式：音视频合一 / 「画面+声音」自动合并 / 仅音频；错误转成中文提示（need_login 标记需要登录）
    ▼
@@ -175,6 +178,7 @@ JSON ── Swift Codable (ParseResponse / MediaFormat)
    ▼
 DownloadManager（URLSession 原生下载，带 http_headers；无 Cookie 头时按域名补 CookieVault 的 Cookie）
    ├─ transport == "direct" → 直接移动到 Documents/Downloads
+   ├─ kind == "photo"（图文）→ 每张图片一个任务存入 Documents/Downloads；存相册时 WebP 转 JPEG
    └─ transport == "merge"  → 先下载画面，再下载声音 → MediaMerger（AVAssetExportSession）→ MP4
                                    │
                                    └─ 完成后写 CompletedRecord；若开启「自动保存到相册」→ PhotoSaver → PHPhotoLibrary
@@ -190,7 +194,7 @@ DownloadManager（URLSession 原生下载，带 http_headers；无 Cookie 头时
 
 ## 已知限制
 
-- **登录有前提**：应用内登录已强制使用桌面版（PC）网页，但 YouTube 等 Google 系服务仍可能检测到内置网页而拒绝登录（需改用导入 `cookies.txt`），部分账号还会触发人机验证 / PO Token 检查；共享代理 IP 被风控时即使有 Cookie 也可能失败。抖音已内置免登录分享页解析，但**抖音图文 / 图片作品**与私密、仅好友可见的作品不支持
+- **登录有前提**：应用内登录已强制使用桌面版（PC）网页，但 YouTube 等 Google 系服务仍可能检测到内置网页而拒绝登录（需改用导入 `cookies.txt`），部分账号还会触发人机验证 / PO Token 检查；共享代理 IP 被风控时即使有 Cookie 也可能失败。抖音已内置免登录分享页解析（视频与图文都支持），但私密、仅好友可见的作品不支持
 - **高清分轨限制**：设备端只合并 H.264 / H.265 的 MP4 系画面 + m4a / aac 声音。B 站 1080P+ 常见的 VP9 / AV1 分轨、以及 YouTube 的高清 VP9 / AV1 画面无法在设备上合并，界面会给出提示并只列出可用选项
 - **不支持 m3u8 / DASH 分片流媒体、直播录制**
 - 下载需要保持 App 在前台；未实现后台传输

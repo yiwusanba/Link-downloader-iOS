@@ -22,6 +22,13 @@ struct ClassifierSelfTest: Decodable {
         let count: Int?
     }
 
+    struct DouyinPhotos: Decodable {
+        let ok: Bool?
+        let kind: String?
+        let count: Int?
+        let hasMusic: Bool?
+    }
+
     struct Cookies: Decodable {
         let ok: Bool?
         let detail: String?
@@ -33,6 +40,7 @@ struct ClassifierSelfTest: Decodable {
     let twitter: Scenario?
     let split: Scenario?
     let douyin: Douyin?
+    let douyinPhotos: DouyinPhotos?
     let cookies: Cookies?
     let error: String?
     let detail: String?
@@ -130,7 +138,7 @@ struct SelfTestView: View {
             let items = (classify.twitter?.items ?? []).map {
                 "\($0.short)/\($0.transport)/photos=\($0.photosOk ?? false)"
             }.joined(separator: ",")
-            emit("LD_SELFTEST_CLASSIFY ok=\(ok) bridge=\(classify.bridge ?? "nil") twitter_count=\(classify.twitter?.count ?? 0) twitter_needs_merge=\(classify.twitter?.needsMerge ?? false) twitter_items=[\(items)] douyin_ok=\(classify.douyin?.ok ?? false) douyin_count=\(classify.douyin?.count ?? 0) py_cookies=\(classify.cookies?.ok ?? false) failed=\(flatten((classify.failed ?? []).joined(separator: ","))) error=\(classify.error ?? "none") detail=\(flatten(classify.detail ?? "none"))")
+            emit("LD_SELFTEST_CLASSIFY ok=\(ok) bridge=\(classify.bridge ?? "nil") twitter_count=\(classify.twitter?.count ?? 0) twitter_needs_merge=\(classify.twitter?.needsMerge ?? false) twitter_items=[\(items)] douyin_ok=\(classify.douyin?.ok ?? false) douyin_count=\(classify.douyin?.count ?? 0) douyin_photos_ok=\(classify.douyinPhotos?.ok ?? false) douyin_photos_kind=\(classify.douyinPhotos?.kind ?? "nil") douyin_photos_count=\(classify.douyinPhotos?.count ?? 0) douyin_photos_music=\(classify.douyinPhotos?.hasMusic ?? false) py_cookies=\(classify.cookies?.ok ?? false) failed=\(flatten((classify.failed ?? []).joined(separator: ","))) error=\(classify.error ?? "none") detail=\(flatten(classify.detail ?? "none"))")
             if let traceback = classify.traceback, !traceback.isEmpty {
                 emit("LD_SELFTEST_CLASSIFY_TRACEBACK " + flatten(traceback))
             }
@@ -147,7 +155,7 @@ struct SelfTestView: View {
         do {
             let result = try await SelfTest.offMain { try PythonBridge.shared.parse(url) }
             let formats = result.formats ?? []
-            emit("LD_SELFTEST_PARSE ok=\(result.ok ?? false) kind=\(result.kind ?? "nil") platform=\(result.platform ?? "nil") formats=\(formats.count) needs_merge=\(result.needsMerge ?? false) error=\(result.error ?? "none") notice=\(flatten(result.notice ?? "")) elapsed=\(String(format: "%.2f", result.elapsed ?? 0))")
+            emit("LD_SELFTEST_PARSE ok=\(result.ok ?? false) kind=\(result.kind ?? "nil") platform=\(result.platform ?? "nil") formats=\(formats.count) photos=\(result.photos?.count ?? 0) music=\(result.music != nil) needs_merge=\(result.needsMerge ?? false) error=\(result.error ?? "none") notice=\(flatten(result.notice ?? "")) elapsed=\(String(format: "%.2f", result.elapsed ?? 0))")
             for format in formats.prefix(5) {
                 emit("LD_SELFTEST_FORMAT index=\(format.index) short=\(format.short) transport=\(format.transport) ext=\(format.ext) label=\(flatten(format.label))")
             }

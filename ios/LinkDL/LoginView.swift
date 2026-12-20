@@ -18,7 +18,7 @@ struct LoginPlatform: Identifiable, Hashable {
             id: "douyin", name: "抖音", icon: "music.note.tv.fill",
             tint: Color(red: 0.12, green: 0.12, blue: 0.15),
             url: URL(string: "https://www.douyin.com/")!,
-            hint: "应用内登录已强制使用桌面版（PC）网页。抖音公开视频不登录也能解析，登录后保存一份 Cookie 可以作为备用。在网页里登录后点右上角「保存登录状态」。"
+            hint: "应用内登录已强制使用桌面版（PC）网页。抖音公开视频和图文都不登录也能解析，登录后保存一份 Cookie 可以作为备用。在网页里登录后点右上角「保存登录状态」。"
         ),
         LoginPlatform(
             id: "youtube", name: "YouTube", icon: "play.rectangle.fill",

@@ -86,6 +86,9 @@ final class AppStore: ObservableObject {
                     raw: response.raw ?? "",
                     needLogin: response.needLogin ?? false
                 ))
+            } else if response.kind == "photos" {
+                phase = .photos(response)
+                recordHistory(response: response, input: input)
             } else if response.kind == "playlist" {
                 phase = .playlist(response)
                 recordHistory(response: response, input: input)
@@ -99,6 +102,25 @@ final class AppStore: ObservableObject {
     // MARK: 下载
 
     func download(format: MediaFormat, from response: ParseResponse) {
+        let title = response.title ?? "未命名"
+        let pageURL = nonEmpty(response.webpageUrl) ?? nonEmpty(lastPageURL) ?? inputText
+        let platform = response.platform ?? ""
+        downloads.enqueue(format: format, title: title, pageURL: pageURL, platform: platform)
+    }
+
+    /// 图文作品：把每张图片都作为一个独立下载任务加入队列（完成后自动存相册）。
+    func downloadPhotos(from response: ParseResponse) {
+        let photos = response.photos ?? []
+        guard !photos.isEmpty else { return }
+        let title = response.title ?? "未命名"
+        let pageURL = nonEmpty(response.webpageUrl) ?? nonEmpty(lastPageURL) ?? inputText
+        let platform = response.platform ?? ""
+        downloads.enqueuePhotos(photos, title: title, pageURL: pageURL, platform: platform)
+    }
+
+    /// 图文作品的背景音乐（MP3 等，仅音频）。
+    func downloadMusic(from response: ParseResponse) {
+        guard let format = MusicFormat.make(from: response.music) else { return }
         let title = response.title ?? "未命名"
         let pageURL = nonEmpty(response.webpageUrl) ?? nonEmpty(lastPageURL) ?? inputText
         let platform = response.platform ?? ""
@@ -133,7 +155,18 @@ final class AppStore: ObservableObject {
     private func recordHistory(response: ParseResponse, input: String) {
         let page = nonEmpty(response.webpageUrl) ?? firstURL(in: input)
         lastPageURL = page
-        if response.kind == "playlist" {
+        if response.kind == "photos" {
+            let count = response.photos?.count ?? response.count ?? 0
+            queueHistory(
+                url: page,
+                title: nonEmpty(response.title) ?? "抖音图文",
+                uploader: response.uploader ?? "",
+                platform: response.platform ?? "",
+                thumbnail: response.thumbnail ?? "",
+                duration: 0,
+                note: "图文 · \(count) 张图片"
+            )
+        } else if response.kind == "playlist" {
             let count = response.entries?.count ?? response.count ?? 0
             queueHistory(
                 url: page,

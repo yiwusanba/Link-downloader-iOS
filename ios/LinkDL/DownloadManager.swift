@@ -57,6 +57,10 @@ enum FileNaming {
     }
 
     static func qualityLabel(_ format: MediaFormat) -> String {
+        if format.isPhoto {
+            let short = sanitize(format.short, maxLength: 12).replacingOccurrences(of: " ", with: "")
+            return short.isEmpty ? "图片" : short
+        }
         if format.isAudio {
             let short = sanitize(format.short, maxLength: 10).replacingOccurrences(of: " ", with: "")
             return short.isEmpty ? "音频" : short
@@ -217,6 +221,45 @@ final class DownloadManager: NSObject, ObservableObject {
         return id
     }
 
+    /// 图文作品：每张图片一个下载任务（按顺序入队，完成后走相册保存时按图片写入）。
+    func enqueuePhotos(_ photos: [PhotoEntry], title: String, pageURL: String, platform: String) {
+        for photo in photos {
+            let rawExt = (photo.ext ?? "").lowercased()
+            let ext = rawExt.isEmpty ? "jpg" : rawExt
+            let width = photo.pixelWidth
+            let height = photo.pixelHeight
+            var label = "第 \(photo.index) 张"
+            if width > 0 && height > 0 { label += " · \(width)×\(height)" }
+            label += " · \(ext.uppercased())"
+            let format = MediaFormat(
+                index: 1000 + photo.index,
+                formatId: "photo-\(photo.index)",
+                short: "图\(photo.index)",
+                label: label,
+                kind: "photo",
+                transport: "direct",
+                ext: ext,
+                height: 0,
+                width: 0,
+                fps: 0,
+                vcodec: "",
+                acodec: "",
+                tbr: 0,
+                filesize: nil,
+                approx: true,
+                url: photo.url,
+                httpHeaders: photo.httpHeaders,
+                photosOk: true,
+                audioUrl: nil,
+                audioFormatId: nil,
+                audioExt: nil,
+                audioHeaders: nil,
+                audioFilesize: nil
+            )
+            enqueue(format: format, title: title, pageURL: pageURL, platform: platform)
+        }
+    }
+
     func cancel(id: UUID) {
         guard let active = activeMap[id], !active.cancelled else { return }
         active.cancelled = true
@@ -258,9 +301,14 @@ final class DownloadManager: NSObject, ObservableObject {
         if case .saving = tasks[index].photoState { return }
         tasks[index].photoState = .saving
         let url = URL(fileURLWithPath: path)
+        let isPhoto = tasks[index].format.isPhoto
         Task { @MainActor [weak self] in
             do {
-                try await PhotoSaver.saveVideo(at: url)
+                if isPhoto {
+                    try await PhotoSaver.savePhoto(at: url)
+                } else {
+                    try await PhotoSaver.saveVideo(at: url)
+                }
                 self?.handlePhotoResult(id: id, success: true, message: "已保存到系统相册")
             } catch {
                 self?.handlePhotoResult(id: id, success: false, message: error.localizedDescription)
@@ -290,9 +338,14 @@ final class DownloadManager: NSObject, ObservableObject {
             return
         }
         savingRecordIDs.insert(id)
+        let isPhoto = records[index].format.isPhoto
         Task { @MainActor [weak self] in
             do {
-                try await PhotoSaver.saveVideo(at: url)
+                if isPhoto {
+                    try await PhotoSaver.savePhoto(at: url)
+                } else {
+                    try await PhotoSaver.saveVideo(at: url)
+                }
                 guard let self else { return }
                 self.savingRecordIDs.remove(id)
                 if let rIndex = self.records.firstIndex(where: { $0.id == id }) {
@@ -351,6 +404,8 @@ final class DownloadManager: NSObject, ObservableObject {
                 }
             } else if active.format.isMerge {
                 tasks[index].stageText = "正在下载画面…"
+            } else if active.format.isPhoto {
+                tasks[index].stageText = "正在下载图片…"
             } else if active.format.isAudio {
                 tasks[index].stageText = "正在下载音频…"
             } else {

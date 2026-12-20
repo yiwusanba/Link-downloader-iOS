@@ -19,7 +19,7 @@ import traceback
 import urllib.parse
 import urllib.request
 
-BRIDGE_VERSION = '1.0.2'
+BRIDGE_VERSION = '1.0.3'
 
 _URL_RE = re.compile(r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+", re.I)
 _BV_RE = re.compile(r'(?<![A-Za-z0-9])(BV1[0-9A-Za-z]{9})(?![A-Za-z0-9])')
@@ -647,6 +647,88 @@ def _find_douyin_item(html):
     return None, []
 
 
+def _douyin_images(item):
+    """图文作品的图片列表：优先 url_list（无水印 WebP），download_url_list 只作兜底（带水印）。"""
+    out = []
+    for idx, img in enumerate(item.get('images') or []):
+        if not isinstance(img, dict):
+            continue
+        url = ''
+        for key in ('url_list', 'download_url_list'):
+            for u in img.get(key) or []:
+                if isinstance(u, str) and u.startswith(('http://', 'https://', '//')):
+                    url = ('https:' + u) if u.startswith('//') else u
+                    break
+            if url:
+                break
+        if not url:
+            continue
+        path = url.split('?', 1)[0].lower()
+        if path.endswith('.webp'):
+            ext = 'webp'
+        elif path.endswith('.png'):
+            ext = 'png'
+        else:
+            ext = 'jpg'
+        out.append({
+            'index': idx + 1,
+            'url': url,
+            'width': int(_num(img.get('width'))),
+            'height': int(_num(img.get('height'))),
+            'ext': ext,
+            'http_headers': {'User-Agent': _MOBILE_UA, 'Referer': 'https://www.douyin.com/'},
+        })
+    return out
+
+
+def _douyin_music(item):
+    """图文作品的背景音乐：分享页把 MP3 直链放在 video.play_addr.uri 里（不是视频 id）。"""
+    video = item.get('video') or {}
+    uri = str((video.get('play_addr') or {}).get('uri') or '').strip()
+    if not uri.startswith(('http://', 'https://')):
+        return None
+    path = uri.split('?', 1)[0].lower()
+    if not path.endswith(('.mp3', '.m4a', '.aac', '.wav', '.ogg')):
+        return None
+    music = item.get('music') or {}
+    duration = _num(music.get('duration'))
+    if duration > 10000:  # 个别接口返回毫秒
+        duration /= 1000.0
+    return {
+        'url': uri,
+        'title': str(music.get('title') or '').strip()[:200],
+        'duration': duration,
+    }
+
+
+def _douyin_photos_result(video_id, item, images):
+    author = item.get('author') or {}
+    title = (item.get('desc') or '').strip() or '抖音图文'
+    music = _douyin_music(item)
+    notice = f'抖音图文作品，共 {len(images)} 张无水印图片'
+    if music:
+        notice += '；可一并下载背景音乐'
+    result = {
+        'ok': True,
+        'kind': 'photos',
+        'title': title[:200],
+        'uploader': (author.get('nickname') or '').strip() or (author.get('unique_id') or ''),
+        'duration': 0,
+        'thumbnail': images[0]['url'],
+        'platform': '抖音',
+        'extractor': 'DouyinShare',
+        'webpage_url': f'https://www.douyin.com/note/{video_id}',
+        'photos': images,
+        'count': len(images),
+        'notice': notice,
+        'is_live': False,
+        'elapsed': 0,
+    }
+    if music:
+        result['music'] = music
+    return result
+
+
 def _douyin_formats(item):
     """把抖音作品整理成无水印 MP4 直链（play 接口按清晰度 302 到 CDN）。"""
     video = item.get('video') or {}
@@ -658,7 +740,8 @@ def _douyin_formats(item):
             if m:
                 uri = m.group(1)
                 break
-    if not uri:
+    if not uri or uri.startswith(('http://', 'https://')):
+        # 图文作品的 video.play_addr.uri 是背景音乐直链，不是视频 id
         return []
 
     width = int(_num(video.get('width')))
@@ -699,11 +782,16 @@ def _douyin_formats(item):
 
 
 def _douyin_result(video_id, item):
+    # 图文作品同样带 video 字段（play_addr.uri 是背景音乐 MP3），必须先按 images 识别，
+    # 否则会被误当成视频（列表里出现一个实际是音频的「1080P 视频」）。
+    images = _douyin_images(item)
+    if images:
+        return _douyin_photos_result(video_id, item, images)
     formats = _douyin_formats(item)
     if not formats:
         if item.get('images'):
-            return {'ok': False, 'error': '图文作品暂不支持',
-                    'detail': '这是抖音的图文 / 图片作品，当前版本只支持下载视频。'}
+            return {'ok': False, 'error': '图文作品解析失败',
+                    'detail': '找到了图片列表，但没有可用的图片地址，请稍后重试。'}
         return None
 
     video = item.get('video') or {}
@@ -738,7 +826,7 @@ def _douyin_share_result(url):
     """抖音专用解析：走分享页 _ROUTER_DATA，不依赖 yt-dlp 的签名接口和登录 Cookie。
 
     返回结果 dict；不是抖音或无法识别时返回 None（调用方会回退到 yt-dlp）；
-    明确不可用（图文 / 已删除）时返回 ok=False 的 dict。
+    明确不可用（已删除 / 私密）时返回 ok=False 的 dict。视频返回 kind=video，图文返回 kind=photos。
     """
     video_id = _douyin_video_id(url)
     if not video_id:
@@ -954,6 +1042,47 @@ def selftest(_=''):
         'douyin_duration': abs(_num((dy or {}).get('duration')) - 15.0) < 0.01,
     })
 
+    # 抖音图文：带 images 且 video.play_addr.uri 是背景音乐 MP3（真实图文就是这种结构），
+    # 必须识别成图文（kind=photos），不能当成视频
+    dy_photo_item = {
+        'aweme_id': '7000000000000000002',
+        'aweme_type': 2,
+        'desc': '自检用抖音图文',
+        'author': {'nickname': '测试作者'},
+        'images': [
+            {'uri': 'tos-cn-i-selftest/photo1', 'width': 1440, 'height': 1920,
+             'url_list': ['https://p3-sign.douyinpic.com/tos-cn-i-selftest/photo1~tplv-dy-lqen-new:1440:1920:q80.webp?x=1'],
+             'download_url_list': ['https://p3-sign.douyinpic.com/tos-cn-i-selftest/photo1~tplv-dy-lqen-new-water:1440:1920:q80.webp?x=1']},
+            {'uri': 'tos-cn-i-selftest/photo2', 'width': 1738, 'height': 1440,
+             'url_list': ['https://p3-sign.douyinpic.com/tos-cn-i-selftest/photo2~tplv-dy-lqen-new:1738:1440:q80.webp?x=1']},
+        ],
+        'video': {
+            'duration': 0, 'width': 1440, 'height': 1920,
+            'play_addr': {'uri': 'https://lf9-music-east.douyinstatic.com/obj/ies-music-hj/7000000000000000002.mp3',
+                          'url_list': ['https://aweme.snssdk.com/aweme/v1/playwm/?video_id=x&ratio=720p&line=0']},
+        },
+        'music': {'title': '自检用背景音乐', 'duration': 165},
+    }
+    dy_photo_html = ('<html><script>window._ROUTER_DATA = ' + json.dumps(
+        {'loaderData': {'note_(id)/page': {'videoInfoRes': {'item_list': [dy_photo_item], 'filter_list': []}}}},
+        ensure_ascii=False) + ';</script></html>')
+    dy_photo_found, _ = _find_douyin_item(dy_photo_html)
+    dy_photo = _douyin_result('7000000000000000002', dy_photo_found) if dy_photo_found else None
+    dy_photos = (dy_photo or {}).get('photos') or []
+    dy_music = (dy_photo or {}).get('music') or {}
+    checks.update({
+        'douyin_photo_kind': bool(dy_photo and dy_photo.get('ok')) and dy_photo.get('kind') == 'photos',
+        'douyin_photo_count': len(dy_photos) == 2 and all(p.get('width', 0) > 0 for p in dy_photos),
+        'douyin_photo_no_watermark': bool(dy_photos) and all(
+            'tplv-dy-lqen-new' in p['url'] and 'water' not in p['url'] and 'douyinpic.com' in p['url']
+            for p in dy_photos),
+        'douyin_photo_index': [p['index'] for p in dy_photos] == [1, 2],
+        'douyin_photo_headers': bool(dy_photos) and all(
+            (p.get('http_headers') or {}).get('Referer') == 'https://www.douyin.com/' for p in dy_photos),
+        'douyin_photo_music': dy_music.get('url', '').endswith('.mp3') and abs(_num(dy_music.get('duration')) - 165) < 0.01,
+        'douyin_photo_webpage': (dy_photo or {}).get('webpage_url') == 'https://www.douyin.com/note/7000000000000000002',
+    })
+
     # Cookie 注入：确认 yt-dlp 能从 Netscape cookies.txt 里读到 YouTube 登录 Cookie
     cookie_ok, cookie_detail = False, ''
     try:
@@ -1004,6 +1133,14 @@ def selftest(_=''):
             'count': len(dy_formats),
             'items': [{'short': f['short'], 'transport': f['transport'], 'photos_ok': f['photos_ok']}
                       for f in dy_formats],
+        },
+        'douyin_photos': {
+            'ok': bool(dy_photo and dy_photo.get('ok')),
+            'kind': (dy_photo or {}).get('kind') or '',
+            'count': len(dy_photos),
+            'has_music': bool(dy_music.get('url')),
+            'items': [{'index': p['index'], 'width': p['width'], 'height': p['height'], 'ext': p['ext']}
+                      for p in dy_photos],
         },
         'cookies': {'ok': cookie_ok, 'detail': cookie_detail},
     }, ensure_ascii=False)

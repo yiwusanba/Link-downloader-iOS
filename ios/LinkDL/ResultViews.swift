@@ -338,3 +338,205 @@ struct PlaylistResultView: View {
         return "共 \(total) 个条目"
     }
 }
+
+// MARK: - 图文结果（抖音图文等）
+
+struct PhotosResultView: View {
+    let response: ParseResponse
+    @EnvironmentObject private var store: AppStore
+    @State private var queuedPhotos = 0
+    @State private var queuedMusic = false
+
+    private var photos: [PhotoEntry] { response.photos ?? [] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            header
+
+            if let notice = response.notice, !notice.isEmpty {
+                InfoBanner(text: notice, color: Theme.amber, icon: "photo.on.rectangle.angled")
+            }
+
+            if photos.isEmpty {
+                Text("没有找到可以下载的图片。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                photoGrid
+                downloadSection
+            }
+
+            if queuedPhotos > 0 || queuedMusic {
+                queuedBanner
+            }
+        }
+        .card()
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Group {
+                if let cover = coverURL {
+                    AsyncImage(url: cover) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image.resizable().scaledToFill()
+                        case .failure:
+                            placeholder
+                        default:
+                            placeholder.overlay(ProgressView().controlSize(.small))
+                        }
+                    }
+                } else {
+                    placeholder
+                }
+            }
+            .frame(width: 112, height: 74)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(response.title ?? "抖音图文")
+                    .font(.headline)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6) {
+                    PlatformBadge(text: (response.platform?.isEmpty == false) ? response.platform! : "抖音")
+                    if let uploader = response.uploader, !uploader.isEmpty {
+                        Text(uploader)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                HStack(spacing: 10) {
+                    Label("图文 · 共 \(photos.count) 张图片", systemImage: "photo.on.rectangle.angled")
+                    if let elapsed = response.elapsed, elapsed > 0 {
+                        Label(String(format: "%.1f 秒", elapsed), systemImage: "bolt.fill")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var coverURL: URL? {
+        if let thumb = response.thumbnail, !thumb.isEmpty, let url = URL(string: thumb) { return url }
+        if let first = photos.first, let url = URL(string: first.url) { return url }
+        return nil
+    }
+
+    private var placeholder: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Theme.indigo.opacity(0.9), Theme.violet.opacity(0.9)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            Image(systemName: "photo.on.rectangle.angled")
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(Color.white.opacity(0.9))
+        }
+    }
+
+    private var photoGrid: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("图片预览")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text("共 \(photos.count) 张")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                ForEach(photos) { photo in
+                    Color.clear
+                        .aspectRatio(1, contentMode: .fit)
+                        .overlay(
+                            AsyncImage(url: URL(string: photo.url)) { phase in
+                                switch phase {
+                                case .success(let image):
+                                    image.resizable().scaledToFill()
+                                case .failure:
+                                    Image(systemName: "photo")
+                                        .foregroundStyle(.secondary)
+                                default:
+                                    ProgressView().controlSize(.small)
+                                }
+                            }
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(alignment: .topLeading) {
+                            Text("\(photo.index)")
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                .foregroundStyle(Color.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.black.opacity(0.55))
+                                .clipShape(Capsule())
+                                .padding(5)
+                        }
+                }
+            }
+        }
+    }
+
+    private var downloadSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                store.downloadPhotos(from: response)
+                queuedMusic = false
+                queuedPhotos = photos.count
+            } label: {
+                Label("下载全部图片（\(photos.count) 张）", systemImage: "arrow.down.circle.fill")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .tint(Theme.indigo)
+
+            if response.music != nil {
+                Button {
+                    store.downloadMusic(from: response)
+                    queuedPhotos = 0
+                    queuedMusic = true
+                } label: {
+                    Label("下载背景音乐（MP3）", systemImage: "music.note")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .tint(Theme.indigo)
+            }
+
+            Label("图片会按顺序保存到「文件」App 的 Downloads 文件夹（无水印 WebP）；开启自动保存相册时会转成 JPEG 存入系统相册。", systemImage: "info.circle")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var queuedBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(Theme.green)
+            Text(queuedPhotos > 0 ? "已加入下载队列（\(queuedPhotos) 张图片）" : "背景音乐已加入下载队列")
+                .font(.footnote.weight(.medium))
+            Spacer()
+            Button("查看进度") {
+                store.selectedTab = .downloads
+            }
+            .font(.footnote.weight(.semibold))
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .tint(Theme.indigo)
+        }
+        .padding(10)
+        .background(Theme.green.opacity(0.10))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}

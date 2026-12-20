@@ -19,7 +19,7 @@ env:
   APP_NAME: LinkDL
   SCHEME: LinkDL
   BUNDLE_ID: com.videodl.ios
-  VERSION: "1.0.4"
+  VERSION: "1.0.5"
 
 jobs:
   build:
@@ -122,6 +122,7 @@ jobs:
           require "app/ld_ios.py selftest()"     'grep -q "def selftest" "$APP/app/ld_ios.py"'
           require "app/ld_ios.py set_cookies()"  'grep -q "def set_cookies" "$APP/app/ld_ios.py"'
           require "app/ld_ios.py Douyin share"   'grep -q "_ROUTER_DATA" "$APP/app/ld_ios.py"'
+          require "app/ld_ios.py Douyin photos"  'grep -q "def _douyin_images" "$APP/app/ld_ios.py"'
           require "app/yt_dlp/__init__.py"       '[ -f "$APP/app/yt_dlp/__init__.py" ]'
           require "app/yt_dlp/version.py"        '[ -f "$APP/app/yt_dlp/version.py" ]'
           require "app/certifi/cacert.pem"       '[ -s "$APP/app/certifi/cacert.pem" ]'
@@ -157,7 +158,7 @@ jobs:
           retention-days: 30
 
       # main 分支每次构建成功后，把最新 IPA 发布到一个滚动的 Release（latest-build），
-      # 方便直接下载：https://github.com/yiwusanba/Link-downloader-iOS/releases/latest/download/LinkDL-1.0.4-unsigned.ipa
+      # 方便直接下载：https://github.com/yiwusanba/Link-downloader-iOS/releases/latest/download/LinkDL-1.0.5-unsigned.ipa
       - name: Publish rolling latest build
         id: release_latest
         continue-on-error: true
@@ -185,7 +186,7 @@ jobs:
             下载：`LinkDL-${{ env.VERSION }}-unsigned.ipa`（SHA-256 见 `SHA256SUMS.txt`）。
             详细说明与安装步骤见 [README](https://github.com/${{ github.repository }}#readme)。
 
-      # 每次 main 分支构建都额外发布一个带版本号的 Release（如 v1.0.4），历史版本可在 Releases 页面回看并下载
+      # 每次 main 分支构建都额外发布一个带版本号的 Release（如 v1.0.5），历史版本可在 Releases 页面回看并下载
       - name: Publish versioned GitHub Release
         id: release_version
         if: github.ref == 'refs/heads/main'
@@ -267,14 +268,14 @@ jobs:
           (grep -E "LD_SELFTEST_" selftest.log || true) | sed -e 's/%/%25/g' | while IFS= read -r line; do
             echo "::notice title=selftest::$line"
           done
-          if grep -q "LD_SELFTEST_RESULT: PASS" selftest.log && grep -q "LD_SELFTEST_CLASSIFY ok=true" selftest.log && grep -q "LD_SELFTEST_COOKIES ok=true" selftest.log; then
+          if grep -q "LD_SELFTEST_RESULT: PASS" selftest.log && grep -q "LD_SELFTEST_CLASSIFY ok=true" selftest.log && grep -q "LD_SELFTEST_COOKIES ok=true" selftest.log && grep -q "douyin_photos_ok=true" selftest.log; then
             echo "Self-test PASSED"
           else
             echo "Self-test FAILED (no PASS marker in output, exit code $CODE)"
             tail -n 60 selftest.log | sed -e 's/%/%25/g' | while IFS= read -r line; do
               echo "::error title=selftest::$line"
             done
-            echo "::error title=selftest::self-test did not print LD_SELFTEST_RESULT: PASS with LD_SELFTEST_CLASSIFY ok=true and LD_SELFTEST_COOKIES ok=true (launch exit code $CODE)"
+            echo "::error title=selftest::self-test did not print LD_SELFTEST_RESULT: PASS with LD_SELFTEST_CLASSIFY ok=true, LD_SELFTEST_COOKIES ok=true and douyin_photos_ok=true (launch exit code $CODE)"
             exit 1
           fi
           xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true

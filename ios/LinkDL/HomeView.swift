@@ -71,7 +71,7 @@ struct HomeView: View {
                         .font(.system(size: 23, weight: .bold, design: .rounded))
                         .padding(.top, 4)
 
-                    Text("B 站 · YouTube · 抖音 等上千个网站的视频与音频")
+                    Text("B 站 · YouTube · 抖音 等上千个网站的视频、图文与音频")
                         .font(.system(size: 12))
                         .opacity(0.9)
                         .lineLimit(1)
@@ -88,7 +88,7 @@ struct HomeView: View {
     private var inputCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label("视频链接", systemImage: "link")
+                Label("视频 / 图文链接", systemImage: "link")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -104,7 +104,7 @@ struct HomeView: View {
 
             ZStack(alignment: .topLeading) {
                 if store.inputText.isEmpty {
-                    Text("粘贴视频链接或分享文案，例如 https://www.bilibili.com/video/BV…")
+                    Text("粘贴视频 / 图文链接或分享文案，例如 https://www.bilibili.com/video/BV…")
                         .font(.subheadline)
                         .foregroundStyle(Color.tertiaryLabel)
                         .padding(.top, 9)
@@ -184,6 +184,9 @@ struct HomeView: View {
         case .video(let response):
             VideoResultView(response: response)
                 .id("video-" + (response.webpageUrl ?? response.title ?? UUID().uuidString))
+        case .photos(let response):
+            PhotosResultView(response: response)
+                .id("photos-" + (response.webpageUrl ?? response.title ?? UUID().uuidString))
         case .playlist(let response):
             PlaylistResultView(response: response)
                 .id("playlist-" + (response.webpageUrl ?? response.title ?? UUID().uuidString))
@@ -206,7 +209,7 @@ struct TipsCard: View {
             tipRow(index: "2", title: "粘贴并解析", detail: "粘贴到上方输入框，点击「开始解析」")
             tipRow(index: "3", title: "选择格式下载", detail: "选好清晰度后开始下载；完成后文件存到「文件」App，并自动保存一份到相册（可在设置里关闭）")
             Divider()
-            Text("解析能力来自 yt-dlp，支持 B 站、YouTube、抖音等上千个网站。抖音链接已内置免登录解析（无水印 1080P / 720P / 540P）。YouTube 等平台若提示需要登录或人机验证，可到「设置 → 登录与 Cookie」应用内登录或导入 cookies.txt。需要付费或仅提供分片流媒体（如部分 VP9 / AV1 高清画面）的内容可能无法下载。请仅下载你有权保存的内容。")
+            Text("解析能力来自 yt-dlp，支持 B 站、YouTube、抖音等上千个网站。抖音链接已内置免登录解析：视频直接列出无水印 1080P / 720P / 540P 直链，图文作品可下载全部无水印图片和背景音乐。YouTube 等平台若提示需要登录或人机验证，可到「设置 → 登录与 Cookie」应用内登录或导入 cookies.txt。需要付费或仅提供分片流媒体（如部分 VP9 / AV1 高清画面）的内容可能无法下载。请仅下载你有权保存的内容。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

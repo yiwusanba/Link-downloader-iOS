@@ -29,6 +29,8 @@ struct MediaFormat: Codable, Identifiable, Hashable {
 
     var id: Int { index }
     var isAudio: Bool { kind == "audio" }
+    /// 图文作品里的一张图片（抖音图文等）
+    var isPhoto: Bool { kind == "photo" }
     var isMerge: Bool { transport == "merge" && audioUrl != nil }
 }
 
@@ -38,6 +40,80 @@ struct PlaylistEntry: Codable, Hashable {
     let duration: Double?
     let thumbnail: String?
     let uploader: String?
+}
+
+/// 图文作品里的一张图片（抖音图文等）。
+struct PhotoEntry: Codable, Hashable, Identifiable {
+    let index: Int
+    let url: String
+    let width: Int?
+    let height: Int?
+    let ext: String?
+    let httpHeaders: [String: String]?
+
+    var id: Int { index }
+    var pixelWidth: Int { width ?? 0 }
+    var pixelHeight: Int { height ?? 0 }
+}
+
+/// 图文作品的背景音乐（可选下载）。
+struct MusicEntry: Codable, Hashable {
+    let url: String
+    let title: String?
+    let duration: Double?
+}
+
+/// 把图文作品的背景音乐整理成下载格式（仅音频）。
+enum MusicFormat {
+    static func make(from music: MusicEntry?) -> MediaFormat? {
+        guard let music, !music.url.isEmpty else { return nil }
+        let path = (music.url.split(separator: "?").first.map(String.init) ?? "").lowercased()
+        let ext: String
+        if path.hasSuffix(".m4a") {
+            ext = "m4a"
+        } else if path.hasSuffix(".aac") {
+            ext = "aac"
+        } else if path.hasSuffix(".wav") {
+            ext = "wav"
+        } else if path.hasSuffix(".ogg") {
+            ext = "ogg"
+        } else {
+            ext = "mp3"
+        }
+        var parts = ["背景音乐（\(ext.uppercased())）"]
+        if let duration = music.duration, duration > 0 {
+            parts.append(formatDuration(duration))
+        }
+        let headers = [
+            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+            "Referer": "https://www.douyin.com/",
+        ]
+        return MediaFormat(
+            index: 9000,
+            formatId: "douyin-music",
+            short: ext.uppercased(),
+            label: parts.joined(separator: " · "),
+            kind: "audio",
+            transport: "direct",
+            ext: ext,
+            height: 0,
+            width: 0,
+            fps: 0,
+            vcodec: "",
+            acodec: ext,
+            tbr: 0,
+            filesize: nil,
+            approx: true,
+            url: music.url,
+            httpHeaders: headers,
+            photosOk: false,
+            audioUrl: nil,
+            audioFormatId: nil,
+            audioExt: nil,
+            audioHeaders: nil,
+            audioFilesize: nil
+        )
+    }
 }
 
 struct ParseResponse: Decodable {
@@ -60,6 +136,8 @@ struct ParseResponse: Decodable {
     let elapsed: Double?
     let entries: [PlaylistEntry]?
     let count: Int?
+    let photos: [PhotoEntry]?
+    let music: MusicEntry?
     let needLogin: Bool?
 
     // ping
@@ -84,6 +162,7 @@ enum ParsePhase {
     case idle
     case loading
     case video(ParseResponse)
+    case photos(ParseResponse)
     case playlist(ParseResponse)
     case failed(ParseFailure)
 
