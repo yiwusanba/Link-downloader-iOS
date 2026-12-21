@@ -60,6 +60,7 @@
 
 ```
 .github/workflows/build-ipa.yml   GitHub Actions：拉依赖 → 生成图标/工程 → 构建 → 打包 IPA → 模拟器自检
+CHANGELOG.md                      每个版本的更新公告（Release 正文来源）
 ios/
   project.yml                     XcodeGen 工程描述（目标、Info.plist、构建设置、Python 安装脚本阶段）
   LinkDL/                         SwiftUI 应用源码
@@ -107,6 +108,8 @@ tools/
 5. `xcodebuild` Release（`iphoneos`，`CODE_SIGNING_ALLOWED=NO`）构建未签名 App
 6. 检查 App 包内 Python 运行时 / yt-dlp / 证书是否齐全，打包成 `Payload/LinkDL.app` 的未签名 IPA 并上传 Artifact、发布到 Releases（`v1.0.7` + `latest-build`）
 7. 在 iOS 模拟器里安装并运行自检（`--selftest`）：启动内嵌 Python、导入 yt-dlp、离线验证格式分类（X/Twitter 直链、分轨合并、抖音视频与图文合成数据）、B 站 BV 号 / av 号识别、格式文件大小字段、Cookie 仓库与 yt-dlp 读取 `cookiefile`，输出 `LD_SELFTEST_RESULT: PASS/FAIL`（这一步失败不影响已产出的 IPA）
+
+> Release 的正文只放 `CHANGELOG.md` 里当前版本的「更新公告」小节（不再附带提交号、Bundle ID 等模板信息）。发版前先在 `CHANGELOG.md` 添加对应版本小节，否则版本校验会直接报错。
 
 ## 安装未签名 IPA
 

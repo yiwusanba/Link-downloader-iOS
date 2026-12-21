@@ -40,6 +40,11 @@ jobs:
             echo "::error title=Version mismatch::ios/project.yml CFBundleShortVersionString=${SPEC_VERSION} but workflow env VERSION=${VERSION} (update one of them)"
             exit 1
           fi
+          if ! grep -q "^## \[${VERSION}\]" CHANGELOG.md; then
+            echo "::error title=Changelog missing::CHANGELOG.md 里没有版本 ${VERSION} 的更新公告（需要一行 '## [${VERSION}] - YYYY-MM-DD'）"
+            exit 1
+          fi
+          echo "CHANGELOG.md 包含 ${VERSION} 的更新公告"
 
       - name: Show toolchain versions
         run: |
@@ -158,6 +163,29 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # Release 正文只放 CHANGELOG.md 里当前版本的更新公告（不再附带版本 / 提交 / Bundle ID 等模板信息）
+      - name: Prepare release notes
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import re
+          version = os.environ["VERSION"]
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          match = re.search(r"^## \[" + re.escape(version) + r"\].*$", text, re.M)
+          if not match:
+              raise SystemExit(f"CHANGELOG.md 中找不到版本 {version} 的更新公告")
+          rest = text[match.end():]
+          nxt = re.search(r"^##\s+", rest, re.M)
+          body = (rest[:nxt.start()] if nxt else rest).strip()
+          if not body:
+              raise SystemExit(f"版本 {version} 的更新公告内容为空")
+          with open("release_notes.md", "w", encoding="utf-8") as fp:
+              fp.write(body + "\n")
+          print("===== release_notes.md =====")
+          print(body)
+          PY
+
       # main 分支每次构建成功后，把最新 IPA 发布到一个滚动的 Release（latest-build），
       # 方便直接下载：https://github.com/yiwusanba/Link-downloader-iOS/releases/latest/download/LinkDL-1.0.7-unsigned.ipa
       - name: Publish rolling latest build
@@ -173,19 +201,7 @@ jobs:
           files: |
             dist/*.ipa
             dist/SHA256SUMS.txt
-          body: |
-            ## 链接解析下载器 iOS 版 · 最新构建（未签名 IPA）
-
-            这是 `main` 分支最近一次构建的 **未签名** `.ipa`，需要用 Sideloadly、AltStore、爱思助手等工具以你自己的 Apple ID 重签后安装。
-
-            - 版本：${{ env.VERSION }}
-            - 源码提交：`${{ github.sha }}`
-            - Bundle ID：`${{ env.BUNDLE_ID }}`
-            - 系统要求：iOS 16.0 及以上
-            - 构建来源：GitHub Actions 运行 [#${{ github.run_number }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
-
-            下载：`LinkDL-${{ env.VERSION }}-unsigned.ipa`（SHA-256 见 `SHA256SUMS.txt`）。
-            详细说明与安装步骤见 [README](https://github.com/${{ github.repository }}#readme)。
+          body_path: release_notes.md
 
       # 每次 main 分支构建都额外发布一个带版本号的 Release（如 v1.0.7），历史版本可在 Releases 页面回看并下载
       - name: Publish versioned GitHub Release
@@ -200,19 +216,7 @@ jobs:
           files: |
             dist/*.ipa
             dist/SHA256SUMS.txt
-          body: |
-            ## 链接解析下载器 iOS 版 v${{ env.VERSION }}（未签名 IPA）
-
-            每次推送到 `main` 都会自动构建并发布到这里；这是 **未签名** `.ipa`，需要用 Sideloadly、AltStore、爱思助手等工具以你自己的 Apple ID 重签后安装。
-
-            - 版本：v${{ env.VERSION }}
-            - 源码提交：`${{ github.sha }}`
-            - Bundle ID：`${{ env.BUNDLE_ID }}`
-            - 系统要求：iOS 16.0 及以上
-            - 构建来源：GitHub Actions 运行 [#${{ github.run_number }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
-
-            下载：`LinkDL-${{ env.VERSION }}-unsigned.ipa`（SHA-256 见 `SHA256SUMS.txt`）。
-            详细说明与安装步骤见 [README](https://github.com/${{ github.repository }}#readme)。
+          body_path: release_notes.md
 
       # ------------------------------------------------------------------
       # 模拟器自检：验证内嵌 Python 3.14 能启动、yt-dlp 能导入、能解析链接
@@ -307,14 +311,4 @@ jobs:
           files: |
             dist/*.ipa
             dist/SHA256SUMS.txt
-          body: |
-            ## 链接解析下载器 iOS 版（未签名 IPA）
-
-            这是一个 **未签名** 的 `.ipa`，需要通过 Sideloadly、AltStore、爱思助手等工具使用你自己的 Apple ID 重签后安装。
-
-            - 版本：${{ env.VERSION }}
-            - 构建来源：GitHub Actions（`${{ github.sha }}`）
-            - Bundle ID：`${{ env.BUNDLE_ID }}`
-            - 系统要求：iOS 16.0 及以上
-
-            详细说明与安装步骤见仓库 README。
+          body_path: release_notes.md
