@@ -32,6 +32,18 @@ struct MediaFormat: Codable, Identifiable, Hashable {
     /// 图文作品里的一张图片（抖音图文等）
     var isPhoto: Bool { kind == "photo" }
     var isMerge: Bool { transport == "merge" && audioUrl != nil }
+
+    /// 预计占用空间文案：如「占用约 66.6 MB」「占用 12.0 MB」；没有大小时显示「大小未知」。
+    var storageText: String {
+        guard let filesize, filesize > 0 else { return "大小未知" }
+        return (approx ? "占用约 " : "占用 ") + formatBytes(filesize)
+    }
+
+    /// 简短大小文案：如「约 66.6 MB」；没有大小时为 nil。
+    var sizeShortText: String? {
+        guard let filesize, filesize > 0 else { return nil }
+        return (approx ? "约 " : "") + formatBytes(filesize)
+    }
 }
 
 struct PlaylistEntry: Codable, Hashable {
@@ -240,21 +252,33 @@ func formatSpeed(_ bytesPerSecond: Double) -> String {
     return formatBytes(Int64(bytesPerSecond)) + "/s"
 }
 
-/// 预计剩余时间：45 秒 / 1 分 23 秒 / 1 小时 5 分
+/// 预计剩余时间：显示时按粒度取整（5 秒 / 15 秒 / 1 分钟），避免数值每秒大幅跳动。
+/// 例：不到 10 秒 / 35 秒 / 1 分 15 秒 / 12 分钟 / 1 小时 5 分
 func formatRemainingTime(_ seconds: Double) -> String {
     guard seconds.isFinite, seconds > 0 else { return "" }
-    let total = Int(seconds.rounded())
-    if total < 60 {
-        return "\(max(total, 1)) 秒"
+    if seconds < 10 { return "不到 10 秒" }
+    let clamped = min(seconds, 3650 * 24 * 3600)
+    let total: Int
+    if clamped < 60 {
+        total = max(10, Int((clamped / 5).rounded()) * 5)
+    } else if clamped < 3600 {
+        total = Int((clamped / 15).rounded()) * 15
+    } else {
+        total = Int((clamped / 60).rounded()) * 60
     }
-    if total < 3600 {
-        let m = total / 60
-        let s = total % 60
-        return s == 0 ? "\(m) 分钟" : "\(m) 分 \(s) 秒"
+    if total < 60 {
+        return "\(total) 秒"
     }
     let h = total / 3600
     let m = (total % 3600) / 60
-    return m == 0 ? "\(h) 小时" : "\(h) 小时 \(m) 分"
+    let s = total % 60
+    if h > 0 {
+        return m == 0 ? "\(h) 小时" : "\(h) 小时 \(m) 分"
+    }
+    if s == 0 {
+        return "\(m) 分钟"
+    }
+    return "\(m) 分 \(s) 秒"
 }
 
 private let historyDateFormatter: DateFormatter = {

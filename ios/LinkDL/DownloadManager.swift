@@ -26,6 +26,8 @@ struct DownloadTask: Identifiable, Equatable {
     var receivedBytes: Int64 = 0
     var totalBytes: Int64 = 0
     var speed: Double = 0
+    /// 平滑后的预计剩余秒数：只在下载中、已知总大小且速度有效时有值
+    var estimatedRemainingSeconds: Double?
     var stageText: String = "等待开始"
     var errorMessage: String?
     var localPath: String?
@@ -37,14 +39,6 @@ struct DownloadTask: Identifiable, Equatable {
 
     var canSaveToPhotos: Bool {
         format.photosOk && !format.isAudio
-    }
-
-    /// 预计剩余秒数：仅在下载中、已知总大小且速度有效时提供（按当前平滑速度估算）。
-    var estimatedRemainingSeconds: Double? {
-        guard state == .downloading, totalBytes > 0, speed > 0 else { return nil }
-        let remaining = totalBytes - receivedBytes
-        guard remaining > 0 else { return nil }
-        return Double(remaining) / speed
     }
 }
 
@@ -274,6 +268,7 @@ final class DownloadManager: NSObject, ObservableObject {
         active.currentTask?.cancel()
         if let index = tasks.firstIndex(where: { $0.id == id }) {
             tasks[index].speed = 0
+            tasks[index].estimatedRemainingSeconds = nil
             tasks[index].stageText = "正在取消…"
         }
     }
@@ -392,9 +387,7 @@ final class DownloadManager: NSObject, ObservableObject {
         active.stage = stage
         active.partWritten = 0
         active.partExpected = 0
-        active.lastSampleTime = 0
-        active.lastSampleBytes = 0
-        active.smoothedSpeed = 0
+        active.resetSpeedTracking()
 
         guard let request = Self.makeRequest(urlString: urlString, headers: headers) else {
             markFailed(active, message: "下载地址无效（不是 http/https 直链）")
@@ -404,6 +397,7 @@ final class DownloadManager: NSObject, ObservableObject {
         if let index = tasks.firstIndex(where: { $0.id == active.id }) {
             tasks[index].state = .downloading
             tasks[index].speed = 0
+            tasks[index].estimatedRemainingSeconds = nil
             tasks[index].errorMessage = nil
             if stage == .audio {
                 tasks[index].stageText = "正在下载声音…"
@@ -492,6 +486,7 @@ final class DownloadManager: NSObject, ObservableObject {
         tasks[index].stageText = "正在合并音视频…"
         tasks[index].progress = max(tasks[index].progress, 0.99)
         tasks[index].speed = 0
+        tasks[index].estimatedRemainingSeconds = nil
         let filename = tasks[index].filename
         let dest = uniqueDestination(filename: filename)
         Task { @MainActor [weak self] in
@@ -512,6 +507,7 @@ final class DownloadManager: NSObject, ObservableObject {
         tasks[index].state = .completed
         tasks[index].progress = 1
         tasks[index].speed = 0
+        tasks[index].estimatedRemainingSeconds = nil
         tasks[index].stageText = "已下载"
         tasks[index].localPath = finalURL.path
         tasks[index].receivedBytes = size
@@ -551,6 +547,7 @@ final class DownloadManager: NSObject, ObservableObject {
         guard let index = tasks.firstIndex(where: { $0.id == active.id }) else { return }
         tasks[index].state = .failed
         tasks[index].speed = 0
+        tasks[index].estimatedRemainingSeconds = nil
         tasks[index].stageText = "下载失败"
         tasks[index].errorMessage = message
     }
@@ -564,6 +561,7 @@ final class DownloadManager: NSObject, ObservableObject {
         guard let index = tasks.firstIndex(where: { $0.id == active.id }) else { return }
         tasks[index].state = .cancelled
         tasks[index].speed = 0
+        tasks[index].estimatedRemainingSeconds = nil
         tasks[index].stageText = "已取消"
     }
 
@@ -572,6 +570,15 @@ final class DownloadManager: NSObject, ObservableObject {
         active.partWritten = totalBytesWritten
         if totalBytesExpectedToWrite > 0 {
             active.partExpected = totalBytesExpectedToWrite
+            // 优先用服务器返回的真实 Content-Length 修正预计总量（yt-dlp 的 filesize 常是按码率估算的）
+            if active.stage == .audio {
+                active.totalExpected = active.completedBytes + totalBytesExpectedToWrite
+            } else if active.totalExpected == 0 || active.format.approx {
+                let audioExpected = active.format.isMerge ? (active.format.audioFilesize ?? 0) : 0
+                if !active.format.isMerge || audioExpected > 0 {
+                    active.totalExpected = active.completedBytes + totalBytesExpectedToWrite + audioExpected
+                }
+            }
         }
         guard let index = tasks.firstIndex(where: { $0.id == active.id }) else { return }
         let base = active.completedBytes
@@ -582,7 +589,7 @@ final class DownloadManager: NSObject, ObservableObject {
             let received = base + written
             tasks[index].totalBytes = total
             tasks[index].receivedBytes = received
-            tasks[index].progress = min(max(Double(received) / Double(total), 0), 0.995)
+            tasks[index].progress = min(max(Double(min(received, total)) / Double(total), 0), 0.995)
         } else {
             let partFraction: Double = partExpected > 0 ? min(max(Double(written) / Double(partExpected), 0), 1) : 0
             let progress: Double
@@ -596,17 +603,61 @@ final class DownloadManager: NSObject, ObservableObject {
             tasks[index].totalBytes = partExpected > 0 ? base + partExpected : 0
         }
 
-        let now = Date().timeIntervalSince1970
-        if active.lastSampleTime == 0 {
-            active.lastSampleTime = now
-            active.lastSampleBytes = totalBytesWritten
-        } else if now - active.lastSampleTime >= 0.35 {
-            let dt = now - active.lastSampleTime
-            let instant = max(Double(totalBytesWritten - active.lastSampleBytes) / dt, 0)
-            active.smoothedSpeed = active.smoothedSpeed <= 0 ? instant : active.smoothedSpeed * 0.6 + instant * 0.4
-            active.lastSampleTime = now
-            active.lastSampleBytes = totalBytesWritten
-            tasks[index].speed = active.smoothedSpeed
+        updateSpeedAndETA(active, index: index, written: written, now: Date().timeIntervalSince1970)
+    }
+
+    /// 更新平滑速度与预计剩余时间。
+    /// - 速度：取最近 8 秒的滑动平均（每 0.5 秒采样一次，约每秒发布一次），避免单次回调抖动；
+    /// - ETA：用滑动平均速度估算后再做自适应平滑，变化小的时候慢速跟随、突变时加快跟随；
+    /// - 开头数据不足 1 秒时不显示 ETA，避免一开始出现离谱的数字。
+    private func updateSpeedAndETA(_ active: ActiveDownload, index: Int, written: Int64, now: TimeInterval) {
+        if active.partStartTime == 0 {
+            active.partStartTime = now
+            active.speedSamples = [(time: now, bytes: 0)]
+            return
+        }
+        if let last = active.speedSamples.last, now - last.time < 0.5 { return }
+        active.speedSamples.append((time: now, bytes: written))
+        // 只保留最近 8 秒的样本（至少保留 2 个）
+        while active.speedSamples.count > 2,
+              let first = active.speedSamples.first,
+              now - first.time > 8 {
+            active.speedSamples.removeFirst()
+        }
+        // 约每秒刷新一次速度 / ETA；进度条仍随每次回调实时前进
+        if active.lastPublishTime > 0, now - active.lastPublishTime < 1.0 { return }
+
+        let elapsed = now - active.partStartTime
+        let speed: Double
+        if let first = active.speedSamples.first, let last = active.speedSamples.last,
+           last.time - first.time >= 1.5 {
+            speed = max(Double(last.bytes - first.bytes) / (last.time - first.time), 0)
+        } else if elapsed >= 1.0 {
+            // 开头样本还不够时先用本次分段的总平均速度
+            speed = max(Double(written) / elapsed, 0)
+        } else {
+            return
+        }
+
+        active.lastPublishTime = now
+        active.smoothedSpeed = active.smoothedSpeed > 0 ? active.smoothedSpeed * 0.3 + speed * 0.7 : speed
+        tasks[index].speed = active.smoothedSpeed
+
+        let total = active.totalExpected
+        if total > 0, active.smoothedSpeed > 0 {
+            let remaining = max(Double(total - (active.completedBytes + written)), 0)
+            let rawETA = remaining / active.smoothedSpeed
+            if let previous = active.smoothedETA {
+                let relativeChange = abs(rawETA - previous) / max(previous, 1)
+                let alpha: Double = relativeChange > 0.35 ? 0.45 : 0.15
+                active.smoothedETA = previous + (rawETA - previous) * alpha
+            } else {
+                active.smoothedETA = rawETA
+            }
+            tasks[index].estimatedRemainingSeconds = active.smoothedETA
+        } else {
+            active.smoothedETA = nil
+            tasks[index].estimatedRemainingSeconds = nil
         }
     }
 
@@ -627,15 +678,26 @@ final class DownloadManager: NSObject, ObservableObject {
         var partExpected: Int64 = 0
         var completedBytes: Int64 = 0
         var totalExpected: Int64 = 0
-        var lastSampleTime: TimeInterval = 0
-        var lastSampleBytes: Int64 = 0
+        var partStartTime: TimeInterval = 0
+        var speedSamples: [(time: TimeInterval, bytes: Int64)] = []
         var smoothedSpeed: Double = 0
+        var smoothedETA: Double?
+        var lastPublishTime: TimeInterval = 0
         var cancelled = false
 
         init(id: UUID, format: MediaFormat) {
             self.id = id
             self.format = format
             self.totalExpected = format.filesize ?? 0
+        }
+
+        /// 每次开始新的分段（画面 / 声音）时重置速度与 ETA 统计
+        func resetSpeedTracking() {
+            partStartTime = 0
+            speedSamples.removeAll(keepingCapacity: true)
+            smoothedSpeed = 0
+            smoothedETA = nil
+            lastPublishTime = 0
         }
     }
 
@@ -676,11 +738,10 @@ extension DownloadManager: URLSessionDownloadDelegate {
         active.completedBytes += max(active.partWritten, actual)
         active.partWritten = 0
         active.partExpected = 0
-        active.smoothedSpeed = 0
-        active.lastSampleTime = 0
-        active.lastSampleBytes = 0
+        active.resetSpeedTracking()
         if let index = tasks.firstIndex(where: { $0.id == active.id }) {
             tasks[index].speed = 0
+            tasks[index].estimatedRemainingSeconds = nil
             tasks[index].receivedBytes = active.completedBytes
         }
 

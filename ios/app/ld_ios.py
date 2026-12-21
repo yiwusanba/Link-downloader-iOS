@@ -19,10 +19,12 @@ import traceback
 import urllib.parse
 import urllib.request
 
-BRIDGE_VERSION = '1.0.3'
+BRIDGE_VERSION = '1.0.4'
 
 _URL_RE = re.compile(r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+", re.I)
 _BV_RE = re.compile(r'(?<![A-Za-z0-9])(BV1[0-9A-Za-z]{9})(?![A-Za-z0-9])')
+# B 站 AV 号：av170001 / AV170001（前后不能紧挨字母数字，避免误伤普通单词）
+_AV_RE = re.compile(r'(?<![A-Za-z0-9])[aA][vV](\d{1,12})(?![A-Za-z0-9])')
 
 PLATFORM_NAMES = {
     'Youtube': 'YouTube', 'YoutubeTab': 'YouTube', 'YoutubePlaylist': 'YouTube',
@@ -87,7 +89,7 @@ def _json_entry(func):
 # --------------------------------------------------------------------------- 链接提取
 
 def extract_urls(text):
-    """从分享文案里找出链接（去重、保持顺序）。单独的 B 站 BV 号也补成视频链接。"""
+    """从分享文案里找出链接（去重、保持顺序）。没有链接时，单独的 B 站 BV 号 / av 号也补成视频链接。"""
     urls, seen = [], set()
     for m in _URL_RE.finditer(text or ''):
         u = m.group(0)
@@ -102,8 +104,13 @@ def extract_urls(text):
             seen.add(u)
             urls.append(u)
     if not urls:
+        candidates = []
         for m in _BV_RE.finditer(text or ''):
-            u = f'https://www.bilibili.com/video/{m.group(1)}'
+            candidates.append(f'https://www.bilibili.com/video/{m.group(1)}')
+        # av 号：av170001、AV170001 → https://www.bilibili.com/video/av170001
+        for m in _AV_RE.finditer(text or ''):
+            candidates.append(f'https://www.bilibili.com/video/av{m.group(1)}')
+        for u in candidates:
             if u not in seen:
                 seen.add(u)
                 urls.append(u)
@@ -186,9 +193,10 @@ def _size_of(fmt, duration):
     size = fmt.get('filesize') or fmt.get('filesize_approx')
     approx = not fmt.get('filesize') and bool(fmt.get('filesize_approx'))
     if not size:
-        tbr = _num(fmt.get('tbr'))
-        if tbr and duration:
-            size = tbr * 1000 / 8 * duration
+        # 视频用 tbr，纯音频提取器有时只给 abr
+        rate = _num(fmt.get('tbr')) or _num(fmt.get('abr'))
+        if rate and duration:
+            size = rate * 1000 / 8 * duration
             approx = True
     return int(size or 0), approx
 
@@ -226,8 +234,7 @@ def _video_fields(f, duration, kind='video'):
         parts.append(codec)
     if _fps_short(f):
         parts.append(_fps_short(f))
-    if size:
-        parts.append(('约 ' if approx else '') + _fmt_size(size))
+    # 文件大小不拼进 label：Swift 端用独立的 filesize / approx 字段展示占用空间，避免重复
     return {
         'kind': kind,
         'transport': 'direct',
@@ -256,8 +263,7 @@ def _audio_fields(f, duration):
     parts = ['仅音频', ext.upper()]
     if abr:
         parts.append(f'{abr}kbps')
-    if size:
-        parts.append(('约 ' if approx else '') + _fmt_size(size))
+    # 文件大小由 filesize / approx 字段单独返回，Swift 端展示「占用约 X MB」
     return {
         'kind': 'audio',
         'transport': 'direct',
@@ -535,12 +541,17 @@ def _playlist_result(info, url):
             link = f"https://www.youtube.com/watch?v={e['id']}"
         if not link:
             continue
+        title = (e.get('title') or '').strip()
+        if not title:
+            # B 站多 P 合集在 extract_flat 下只给 ?p=N 链接、没有标题
+            m = re.search(r'[?&]p=(\d+)', link)
+            title = f'P{m.group(1)}' if m else ''
         entries_out.append({
-            'title': (e.get('title') or '未命名').strip()[:200],
+            'title': (title or '未命名')[:200],
             'url': link,
             'duration': _num(e.get('duration')),
             'thumbnail': _thumbnail(e),
-            'uploader': e.get('uploader') or e.get('channel') or '',
+            'uploader': e.get('uploader') or e.get('channel') or info.get('uploader') or info.get('channel') or '',
         })
         if len(entries_out) >= 60:
             break
@@ -876,7 +887,7 @@ def parse(text=''):
         return json.dumps({
             'ok': False,
             'error': '没有找到链接',
-            'detail': '把视频页面上的分享链接粘贴进来，比如 https://www.bilibili.com/video/BV… 或抖音分享文案。',
+            'detail': '把视频页面上的分享链接粘贴进来，比如 https://www.bilibili.com/video/BV… ，也可以直接输入 B 站 BV 号或 av 号（如 av170001），或粘贴抖音分享文案。',
         }, ensure_ascii=False)
     url = urls[0]
 
@@ -999,6 +1010,30 @@ def selftest(_=''):
     tw_formats, tw_notice, tw_merge = _build_formats(twitter)
     sp_formats, sp_notice, sp_merge = _build_formats(split)
 
+    # 提取器：B 站 BV 号 / av 号都能补成可解析的视频链接，且不误伤普通单词
+    bv_urls = extract_urls('BV1GJ411x7h7')
+    av_urls = extract_urls('av170001')
+    av_upper_urls = extract_urls('AV170001')
+    av_link_urls = extract_urls('https://www.bilibili.com/video/av170001?p=1')
+    false_av_urls = extract_urls('have123')
+    extract_bv_ok = bv_urls == ['https://www.bilibili.com/video/BV1GJ411x7h7']
+    extract_av_ok = (av_urls == ['https://www.bilibili.com/video/av170001']
+                     and av_upper_urls == ['https://www.bilibili.com/video/av170001']
+                     and av_link_urls == ['https://www.bilibili.com/video/av170001?p=1']
+                     and false_av_urls == [])
+
+    # 文件大小：每个格式都要有正数大小（由 filesize / filesize_approx / 码率×时长估算），且 label 里不再重复写大小
+    sizes_ok = (bool(tw_formats) and all((f.get('filesize') or 0) > 0 for f in tw_formats)
+                and bool(sp_formats) and all((f.get('filesize') or 0) > 0 for f in sp_formats)
+                and all(f['approx'] for f in tw_formats + sp_formats)
+                and all(' MB' not in f['label'] and ' KB' not in f['label'] for f in tw_formats + sp_formats))
+
+    # 多 P 合集：只有 ?p=N 链接时也能显示「P1 / P2」而不是「未命名」
+    pl_info = {'title': '自检合集', 'entries': [
+        {'title': None, 'url': 'https://www.bilibili.com/video/BV17x411w7KC?p=2', 'ie_key': 'BiliBili'},
+    ]}
+    pl_result = json.loads(_playlist_result(pl_info, 'https://www.bilibili.com/video/av170001'))
+
     checks = {
         'twitter_count': len(tw_formats) == 2,
         'twitter_direct': all(f['transport'] == 'direct' for f in tw_formats),
@@ -1012,6 +1047,10 @@ def selftest(_=''):
         'split_audio': len(sp_formats) > 1 and sp_formats[1]['kind'] == 'audio' and sp_formats[1]['short'] == '128kbps',
         'split_needs_merge': sp_merge is True,
         'split_notice_empty': sp_notice == '',
+        'extract_bv': extract_bv_ok,
+        'extract_av': extract_av_ok,
+        'size_fields': sizes_ok,
+        'playlist_p_title': bool(pl_result.get('entries')) and pl_result['entries'][0]['title'] == 'P2',
     }
 
     # 抖音分享页：合成一份 _ROUTER_DATA，验证不依赖网络也能整理出无水印直链
@@ -1142,5 +1181,7 @@ def selftest(_=''):
             'items': [{'index': p['index'], 'width': p['width'], 'height': p['height'], 'ext': p['ext']}
                       for p in dy_photos],
         },
+        'extract': {'bv_ok': extract_bv_ok, 'av_ok': extract_av_ok},
+        'sizes': {'ok': sizes_ok, 'split': [f['filesize'] for f in sp_formats]},
         'cookies': {'ok': cookie_ok, 'detail': cookie_detail},
     }, ensure_ascii=False)

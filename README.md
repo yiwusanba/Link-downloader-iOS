@@ -13,13 +13,14 @@
 
 ## 功能
 
-- 粘贴视频链接或整段分享文案（自动提取链接；单独粘贴 B 站 BV 号也能识别）
+- 粘贴视频链接或整段分享文案（自动提取链接；单独粘贴 B 站 BV 号或 **av 号**（如 `av170001`）也能识别）
 - 支持 yt-dlp 能解析的数千个站点（B 站、YouTube、抖音、微博、小红书等），解析结果直接复用 yt-dlp 的格式列表
 - 三种下载方式：
   - **音视频合一**直链：下载完即可播放
   - **分轨自动合并**：画面（H.264 / H.265 的 MP4）与声音（m4a / aac）分开下载，再用系统 AVFoundation 合并成一个 MP4
   - **仅音频**：下载 m4a 等音频文件
-- 下载进度、速度、**预计剩余时间**、取消 / 重试；多任务同时下载
+- 选择画质时显示每个格式**预计占用的存储空间**（`占用约 66.6 MB`；由真实文件大小或码率×时长估算，估算值带「约」）
+- 下载进度、速度、**平滑后的预计剩余时间**（8 秒滑动平均 + 自适应平滑，按 5 秒 / 15 秒 / 1 分钟粒度显示，避免数值乱跳）、取消 / 重试；多任务同时下载
 - 下载完成后：
   - 文件保存到「文件」App → 我的 iPhone → 链接解析下载器 → `Downloads`
   - 视频可自动存入系统相册（可在设置里关闭，也可手动单独保存）
@@ -91,11 +92,11 @@ tools/
 
 1. **直接下载**（main 分支每次构建成功后都会自动上传到 Releases）：
    - 发布页：<https://github.com/yiwusanba/Link-downloader-iOS/releases/latest>
-   - 直链：<https://github.com/yiwusanba/Link-downloader-iOS/releases/latest/download/LinkDL-1.0.6-unsigned.ipa>
-   - 校验值：`LinkDL-1.0.6-unsigned.ipa` 旁边的 `SHA256SUMS.txt`
-   - 每次构建会同时发布两个 Release：带版本号的 **`v1.0.6`**（历史版本可回看下载）和滚动的 **`latest-build`**（始终指向最新一次构建）
+   - 直链：<https://github.com/yiwusanba/Link-downloader-iOS/releases/latest/download/LinkDL-1.0.7-unsigned.ipa>
+   - 校验值：`LinkDL-1.0.7-unsigned.ipa` 旁边的 `SHA256SUMS.txt`
+   - 每次构建会同时发布两个 Release：带版本号的 **`v1.0.7`**（历史版本可回看下载）和滚动的 **`latest-build`**（始终指向最新一次构建）
 2. 也可以打开仓库的 **Actions → Build IPA**，选择最近一次成功的运行，在页面底部 **Artifacts** 下载 `LinkDL-ipa`。
-3. 推送 `v*` 标签（例如 `v1.0.6`）时，工作流也会自动创建/更新对应的 GitHub Release 并附上 IPA。
+3. 推送 `v*` 标签（例如 `v1.0.7`）时，工作流也会自动创建/更新对应的 GitHub Release 并附上 IPA。
 
 工作流做的事情：
 
@@ -104,8 +105,8 @@ tools/
 3. `ios/scripts/make_icon.py`：生成 AppIcon
 4. `xcodegen generate`：生成 `LinkDL.xcodeproj`
 5. `xcodebuild` Release（`iphoneos`，`CODE_SIGNING_ALLOWED=NO`）构建未签名 App
-6. 检查 App 包内 Python 运行时 / yt-dlp / 证书是否齐全，打包成 `Payload/LinkDL.app` 的未签名 IPA 并上传 Artifact、发布到 Releases（`v1.0.6` + `latest-build`）
-7. 在 iOS 模拟器里安装并运行自检（`--selftest`）：启动内嵌 Python、导入 yt-dlp、离线验证格式分类（X/Twitter 直链、分轨合并、抖音视频与图文合成数据）、验证 Cookie 仓库与 yt-dlp 读取 `cookiefile`，输出 `LD_SELFTEST_RESULT: PASS/FAIL`（这一步失败不影响已产出的 IPA）
+6. 检查 App 包内 Python 运行时 / yt-dlp / 证书是否齐全，打包成 `Payload/LinkDL.app` 的未签名 IPA 并上传 Artifact、发布到 Releases（`v1.0.7` + `latest-build`）
+7. 在 iOS 模拟器里安装并运行自检（`--selftest`）：启动内嵌 Python、导入 yt-dlp、离线验证格式分类（X/Twitter 直链、分轨合并、抖音视频与图文合成数据）、B 站 BV 号 / av 号识别、格式文件大小字段、Cookie 仓库与 yt-dlp 读取 `cookiefile`，输出 `LD_SELFTEST_RESULT: PASS/FAIL`（这一步失败不影响已产出的 IPA）
 
 ## 安装未签名 IPA
 
@@ -156,6 +157,7 @@ xcrun simctl launch --console booted com.videodl.ios --selftest
 ```bash
 # 先执行 bash ios/scripts/prepare.sh 准备好 ios/app/yt_dlp 与 ios/app/certifi
 python3 tools/dev_test.py "https://www.bilibili.com/video/BV1GJ411x7h7"
+python3 tools/dev_test.py "av170001"
 ```
 
 ## 工作原理
@@ -171,7 +173,8 @@ ld_ios.py ── 抖音链接 → 分享页解析（iesdouyin.com/share/video/<i
    │           ├─ 视频 → aweme/v1/play 无水印直链（1080P / 720P / 540P）
    │           └─ 图文（images 非空）→ 无水印 WebP 图片列表 + video.play_addr.uri 里的背景音乐 MP3
    │         └─ 其他链接 → yt-dlp extract_info(download=False)，opts 里带 cookiefile（如有 Cookie）
-   │  整理格式：音视频合一 / 「画面+声音」自动合并 / 仅音频；错误转成中文提示（need_login 标记需要登录）
+   │  输入提取：链接 / 单独粘贴的 B 站 BV 号或 av 号（av170001 → https://www.bilibili.com/video/av170001）
+   │  整理格式：音视频合一 / 「画面+声音」自动合并 / 仅音频；返回 filesize / approx 供界面展示占用空间；错误转成中文提示（need_login 标记需要登录）
    ▼
 JSON ── Swift Codable (ParseResponse / MediaFormat)
    │
@@ -197,7 +200,8 @@ DownloadManager（URLSession 原生下载，带 http_headers；无 Cookie 头时
 - **登录有前提**：应用内登录已强制使用桌面版（PC）网页，但 YouTube 等 Google 系服务仍可能检测到内置网页而拒绝登录（需改用导入 `cookies.txt`），部分账号还会触发人机验证 / PO Token 检查；共享代理 IP 被风控时即使有 Cookie 也可能失败。抖音已内置免登录分享页解析（视频与图文都支持），但私密、仅好友可见的作品不支持
 - **高清分轨限制**：设备端只合并 H.264 / H.265 的 MP4 系画面 + m4a / aac 声音。B 站 1080P+ 常见的 VP9 / AV1 分轨、以及 YouTube 的高清 VP9 / AV1 画面无法在设备上合并，界面会给出提示并只列出可用选项
 - **不支持 m3u8 / DASH 分片流媒体、直播录制**
-- 下载需要保持 App 在前台；未实现后台传输
+- **文件大小是估算值**：画质列表里的「占用约 X MB」多数由 yt-dlp 的 `filesize` / `filesize_approx` 或「码率 × 时长」得出，下载时界面会用服务器返回的真实 Content-Length 修正进度和剩余时间；个别平台提取器没有给出码率时显示「大小未知」
+- **下载需要保持 App 在前台**；未实现后台传输
 - 未签名 IPA 必须重签后安装，且免费账号 7 天过期
 - 不包含广告、不做任何绕过付费 / 版权保护的功能
 

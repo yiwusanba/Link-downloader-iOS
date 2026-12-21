@@ -104,7 +104,7 @@ struct HomeView: View {
 
             ZStack(alignment: .topLeading) {
                 if store.inputText.isEmpty {
-                    Text("粘贴视频 / 图文链接或分享文案，例如 https://www.bilibili.com/video/BV…")
+                    Text("粘贴视频 / 图文链接或分享文案，例如 https://www.bilibili.com/video/BV… 或 av170001")
                         .font(.subheadline)
                         .foregroundStyle(Color.tertiaryLabel)
                         .padding(.top, 9)
@@ -207,9 +207,9 @@ struct TipsCard: View {
             }
             tipRow(index: "1", title: "复制分享链接", detail: "在视频 App 里点「分享 → 复制链接」，或直接复制包含链接的分享文案")
             tipRow(index: "2", title: "粘贴并解析", detail: "粘贴到上方输入框，点击「开始解析」")
-            tipRow(index: "3", title: "选择格式下载", detail: "选好清晰度后开始下载；完成后文件存到「文件」App，并自动保存一份到相册（可在设置里关闭）")
+            tipRow(index: "3", title: "选择格式下载", detail: "每个清晰度都会标出预计占用的存储空间；选好后开始下载，完成后文件存到「文件」App，并自动保存一份到相册（可在设置里关闭）")
             Divider()
-            Text("解析能力来自 yt-dlp，支持 B 站、YouTube、抖音等上千个网站。抖音链接已内置免登录解析：视频直接列出无水印 1080P / 720P / 540P 直链，图文作品可下载全部无水印图片和背景音乐。YouTube 等平台若提示需要登录或人机验证，可到「设置 → 登录与 Cookie」应用内登录或导入 cookies.txt。需要付费或仅提供分片流媒体（如部分 VP9 / AV1 高清画面）的内容可能无法下载。请仅下载你有权保存的内容。")
+            Text("解析能力来自 yt-dlp，支持 B 站、YouTube、抖音等上千个网站。B 站链接可直接粘贴 BV 号或 av 号（例如 av170001）。抖音链接已内置免登录解析：视频直接列出无水印 1080P / 720P / 540P 直链，图文作品可下载全部无水印图片和背景音乐。YouTube 等平台若提示需要登录或人机验证，可到「设置 → 登录与 Cookie」应用内登录或导入 cookies.txt。需要付费或仅提供分片流媒体（如部分 VP9 / AV1 高清画面）的内容可能无法下载。请仅下载你有权保存的内容。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

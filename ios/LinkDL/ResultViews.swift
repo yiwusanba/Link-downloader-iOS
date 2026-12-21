@@ -130,6 +130,12 @@ struct VideoResultView: View {
             }
 
             if let current = selected {
+                if let size = current.sizeShortText {
+                    Label("所选格式占用空间：\(size)\(current.isMerge ? "（画面 + 声音合并后）" : "")", systemImage: "internaldrive")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if current.isMerge {
                     Label("该清晰度的画面和声音是分开的，下载完成后会自动合并成 MP4。", systemImage: "arrow.triangle.merge")
                         .font(.caption)
@@ -212,6 +218,11 @@ struct FormatRow: View {
                         .foregroundStyle(.primary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
+                    Label(format.storageText, systemImage: "internaldrive")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     HStack(spacing: 6) {
                         if format.isAudio {
                             TagView(text: "仅音频", color: Theme.green)
