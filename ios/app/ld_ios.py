@@ -19,12 +19,14 @@ import traceback
 import urllib.parse
 import urllib.request
 
-BRIDGE_VERSION = '1.0.4'
+BRIDGE_VERSION = '1.0.5'
 
 _URL_RE = re.compile(r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+", re.I)
 _BV_RE = re.compile(r'(?<![A-Za-z0-9])(BV1[0-9A-Za-z]{9})(?![A-Za-z0-9])')
 # B 站 AV 号：av170001 / AV170001（前后不能紧挨字母数字，避免误伤普通单词）
 _AV_RE = re.compile(r'(?<![A-Za-z0-9])[aA][vV](\d{1,12})(?![A-Za-z0-9])')
+_BILI_AV_PATH_RE = re.compile(r'/video/av(\d+)', re.I)
+_BILI_BV_PATH_RE = re.compile(r'/video/(BV1[0-9A-Za-z]{9})(?![0-9A-Za-z])')
 
 PLATFORM_NAMES = {
     'Youtube': 'YouTube', 'YoutubeTab': 'YouTube', 'YoutubePlaylist': 'YouTube',
@@ -448,13 +450,38 @@ def _error_from_exception(exc, url=''):
     low = raw.lower()
     head, detail = '解析失败', raw[:300]
     need_login = False
+
+    # B 站 av / BV 号不存在：yt-dlp 可能报 "deleted or geo-restricted"，也可能报 KeyError('bvid')
+    bili_id = ''
+    m = _BILI_AV_PATH_RE.search(url or '')
+    if m:
+        bili_id = 'av' + m.group(1)
+    else:
+        m = _BILI_BV_PATH_RE.search(url or '')
+        if m:
+            bili_id = m.group(1)
+    missing_markers = ('deleted or geo-restricted', "keyerror('bvid')", 'keyerror("bvid")',
+                       'does not exist', 'not found', 'http error 404', 'has been removed', 'been deleted')
+    if bili_id and any(k in low for k in missing_markers):
+        kind = 'av 号' if bili_id.startswith('av') else 'BV 号'
+        return json.dumps({
+            'ok': False,
+            'error': f'{bili_id} 不存在',
+            'detail': f'请检查 {kind}是否输入正确；如果号码无误，可能是视频已被删除或当前地区不可用。',
+            'raw': raw[:500],
+            'warnings': ' / '.join(_QUIET['warnings'][-3:])[:500],
+            'url': url,
+            'need_login': False,
+        }, ensure_ascii=False)
+
     if 'unsupported url' in low:
         head = '暂不支持这个链接'
         detail = '解析内核里没有这个网站的规则。可以换成网页版的分享链接，或者换一个网站试试。'
     elif 'is not a valid url' in low:
         head = '链接格式不对'
         detail = '请粘贴完整的 http(s) 链接。'
-    elif any(k in low for k in ('http error 404', 'not found', 'does not exist', 'has been removed', 'been deleted')):
+    elif any(k in low for k in ('http error 404', 'not found', 'does not exist', 'has been removed', 'been deleted',
+                                'deleted or geo-restricted', "keyerror('bvid')")):
         head = '内容不可用'
         detail = '这个内容可能已被删除、设为私密，或者链接有误。'
     elif any(k in low for k in ('not a bot', 'unusual traffic', 'bot check')):
@@ -1034,6 +1061,28 @@ def selftest(_=''):
     ]}
     pl_result = json.loads(_playlist_result(pl_info, 'https://www.bilibili.com/video/av170001'))
 
+    # 不存在的 av / BV 号：提示检查输入是否正确，而不是「地区限制」或「解析失败」
+    av_missing = json.loads(_error_from_exception(
+        Exception('ERROR: [BiliBili] 9999999999: This video may be deleted or geo-restricted. '
+                  'You might want to try a VPN or a proxy server (with --proxy)'),
+        'https://www.bilibili.com/video/av9999999999'))
+    av0_missing = json.loads(_error_from_exception(
+        Exception("ERROR: 0: An extractor error has occurred. (caused by KeyError('bvid'))"),
+        'https://www.bilibili.com/video/av0'))
+    bv_missing = json.loads(_error_from_exception(
+        Exception("ERROR: 1GJ411x7h8: An extractor error has occurred. (caused by KeyError('bvid'))"),
+        'https://www.bilibili.com/video/BV1GJ411x7h8'))
+    bili_deleted = json.loads(_error_from_exception(
+        Exception('ERROR: [SomeSite] This video may be deleted or geo-restricted.'),
+        'https://example.com/watch?v=1'))
+    bili_errors_ok = (
+        av_missing.get('error') == 'av9999999999 不存在' and '输入正确' in (av_missing.get('detail') or '')
+        and av0_missing.get('error') == 'av0 不存在' and '输入正确' in (av0_missing.get('detail') or '')
+        and bv_missing.get('error') == 'BV1GJ411x7h8 不存在' and '输入正确' in (bv_missing.get('detail') or '')
+        and bili_deleted.get('error') == '内容不可用'
+        and all(x.get('need_login') is False for x in (av_missing, av0_missing, bv_missing, bili_deleted))
+    )
+
     checks = {
         'twitter_count': len(tw_formats) == 2,
         'twitter_direct': all(f['transport'] == 'direct' for f in tw_formats),
@@ -1051,6 +1100,7 @@ def selftest(_=''):
         'extract_av': extract_av_ok,
         'size_fields': sizes_ok,
         'playlist_p_title': bool(pl_result.get('entries')) and pl_result['entries'][0]['title'] == 'P2',
+        'bili_missing_errors': bili_errors_ok,
     }
 
     # 抖音分享页：合成一份 _ROUTER_DATA，验证不依赖网络也能整理出无水印直链
