@@ -749,7 +749,7 @@ extension DownloadManager: URLSessionDownloadDelegate {
             if active.format.isMerge, let audioURL = active.format.audioUrl, !audioURL.isEmpty {
                 active.videoFile = dest
                 if let index = tasks.firstIndex(where: { $0.id == active.id }) {
-                    tasks[index].stageText = "画面已就绪，正在连接声音…"
+                    tasks[index].stageText = "正在连接声音…"
                 }
                 startPart(active, urlString: audioURL, headers: active.format.audioHeaders, stage: .audio)
             } else {

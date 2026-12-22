@@ -130,19 +130,13 @@ struct VideoResultView: View {
             }
 
             if let current = selected {
-                if let size = current.sizeShortText {
-                    Label("所选格式占用空间：\(size)\(current.isMerge ? "（画面 + 声音合并后）" : "")", systemImage: "internaldrive")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
                 if current.isMerge {
-                    Label("该清晰度的画面和声音是分开的，下载完成后会自动合并成 MP4。", systemImage: "arrow.triangle.merge")
+                    Label("画面与声音分开下载，完成后自动合并为 MP4", systemImage: "arrow.triangle.merge")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else if current.isAudio {
-                    Label("仅下载音频，不会保存到相册。", systemImage: "music.note")
+                    Label("仅下载音频，不保存到相册", systemImage: "music.note")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -524,10 +518,9 @@ struct PhotosResultView: View {
                 .tint(Theme.indigo)
             }
 
-            Label("图片会按顺序保存到「文件」App 的 Downloads 文件夹（无水印 WebP）；开启自动保存相册时会转成 JPEG 存入系统相册。", systemImage: "info.circle")
+            Label("保存到「文件」App，开启自动保存时存入相册", systemImage: "info.circle")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

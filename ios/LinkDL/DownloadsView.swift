@@ -13,7 +13,7 @@ struct DownloadsView: View {
                     EmptyStateView(
                         icon: "arrow.down.circle",
                         title: "还没有下载任务",
-                        message: "在「解析」页粘贴链接、选择格式后，下载任务会出现在这里。"
+                        message: "在「解析」页选择格式即可开始下载"
                     )
                     .padding(.top, 90)
                 } else {
@@ -27,7 +27,7 @@ struct DownloadsView: View {
                         }
                         if !finishedTasks.isEmpty {
                             HStack {
-                                GroupTitle(text: "已完成 / 已结束 · \(finishedTasks.count)")
+                                GroupTitle(text: "已结束 · \(finishedTasks.count)")
                                 Spacer()
                                 Button("清除已结束") {
                                     downloads.clearFinished()
@@ -196,7 +196,9 @@ struct DownloadRow: View {
             Text("已保存到本机 · \(formatBytes(task.totalBytes > 0 ? task.totalBytes : task.receivedBytes))")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            photoStatusLine
+            if task.photoState != .idle {
+                photoStatusLine
+            }
             actionButtons
         }
     }
@@ -221,15 +223,7 @@ struct DownloadRow: View {
                 .foregroundStyle(Theme.amber)
                 .fixedSize(horizontal: false, vertical: true)
         case .idle:
-            if task.canSaveToPhotos {
-                Text("未保存到相册，可点击下方按钮手动保存")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else if task.format.isAudio {
-                Text("音频文件不会保存到相册，可在「文件」App 中查看")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            EmptyView()
         }
     }
 

@@ -38,12 +38,6 @@ struct MediaFormat: Codable, Identifiable, Hashable {
         guard let filesize, filesize > 0 else { return "大小未知" }
         return (approx ? "占用约 " : "占用 ") + formatBytes(filesize)
     }
-
-    /// 简短大小文案：如「约 66.6 MB」；没有大小时为 nil。
-    var sizeShortText: String? {
-        guard let filesize, filesize > 0 else { return nil }
-        return (approx ? "约 " : "") + formatBytes(filesize)
-    }
 }
 
 struct PlaylistEntry: Codable, Hashable {
